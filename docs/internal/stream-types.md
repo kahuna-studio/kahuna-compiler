@@ -14,9 +14,14 @@ Kahuna has three kinds of streams that flow between module ports. All stream val
 
 | Stream type | State field | Producer receives | Consumer receives |
 |---|---|---|---|
-| Signal | `Vec<f32>` / `PolyBuffer<f32>` | `&mut [f32]` | `&[f32]` |
-| Event | `Vec<MidiEvent>` | `&mut Vec<MidiEvent>` | `&[MidiEvent]` |
-| Parameter | `f32`, `bool`, or a `#[kahuna_enum]` enum | `&mut T` | `T` |
+| Signal | `Vec<T>` / `PolyBuffer<T>` | `&mut [T]` | `&[T]` |
+| Event | `Vec<T>` | `&mut Vec<T>` | `&[T]` |
+| Parameter | `T` / `Vec<T>` | `&mut T` | `T` |
+
+`T` is the value type of the port: `f32` and `MidiEvent` for most, but any type that may travel through a cable.
+Signals and parameters need `Copy + Default + 'static`, events `Clone + 'static`. The state field starts out as
+`T::default()`; an enum marked `#[kahuna_enum]` starts with its first variant. In a poly region a parameter has one
+value per voice.
 
 Signal and event inputs are sliced to `frames` before being passed to modules:
 

@@ -80,27 +80,19 @@ fn emit_state(patch: &AnalyzedPatch) -> TokenStream {
 }
 
 fn buffer_type(buffer: &BufferRef) -> TokenStream {
+  let value = value_type_path(buffer);
   match (buffer.kind, &buffer.domain) {
-    (ValueKind::Events, Domain::Mono) => quote!(Vec<MidiEvent>),
-    (ValueKind::Events, Domain::Poly { .. }) => quote!(Vec<Vec<MidiEvent>>),
-    (ValueKind::Signal, Domain::Mono) => quote!(Vec<f32>),
-    (ValueKind::Signal, Domain::Poly { .. }) => quote!(PolyBuffer<f32>),
-    (ValueKind::Float, Domain::Mono) => quote!(f32),
-    (ValueKind::Float, Domain::Poly { .. }) => quote!(Vec<f32>),
-    (ValueKind::Bool, Domain::Mono) => quote!(bool),
-    (ValueKind::Bool, Domain::Poly { .. }) => quote!(Vec<bool>),
-    (ValueKind::Enum, Domain::Mono) => {
-      let (path, _) = enum_parts(buffer);
-      quote!(#path)
-    }
-    (ValueKind::Enum, Domain::Poly { .. }) => {
-      let (path, _) = enum_parts(buffer);
-      quote!(Vec<#path>)
-    }
+    (ValueKind::Events, Domain::Mono) => quote!(Vec<#value>),
+    (ValueKind::Events, Domain::Poly { .. }) => quote!(Vec<Vec<#value>>),
+    (ValueKind::Signal, Domain::Mono) => quote!(Vec<#value>),
+    (ValueKind::Signal, Domain::Poly { .. }) => quote!(PolyBuffer<#value>),
+    (ValueKind::Parameter, Domain::Mono) => quote!(#value),
+    (ValueKind::Parameter, Domain::Poly { .. }) => quote!(Vec<#value>),
     (ValueKind::Number, _) => unreachable!("Number is a port kind, never the kind of a buffer"),
   }
 }
 
+/// Signals and parameters start out as the default of their value type; the type is inferred from the field.
 fn buffer_initializer(buffer: &BufferRef) -> TokenStream {
   match (buffer.kind, &buffer.domain) {
     (ValueKind::Events, Domain::Mono) => quote!(Vec::new()),
@@ -108,29 +100,15 @@ fn buffer_initializer(buffer: &BufferRef) -> TokenStream {
       let voices = voices_ident(poly_id);
       quote!((0..#voices).map(|_| Vec::new()).collect())
     }
-    (ValueKind::Signal, Domain::Mono) => quote!(vec![0.0; max_buffer_size]),
+    (ValueKind::Signal, Domain::Mono) => quote!(vec![Default::default(); max_buffer_size]),
     (ValueKind::Signal, Domain::Poly { poly_id }) => {
       let voices = voices_ident(poly_id);
       quote!(PolyBuffer::new(#voices, max_buffer_size))
     }
-    (ValueKind::Float, Domain::Mono) => quote!(0.0),
-    (ValueKind::Float, Domain::Poly { poly_id }) => {
+    (ValueKind::Parameter, Domain::Mono) => quote!(Default::default()),
+    (ValueKind::Parameter, Domain::Poly { poly_id }) => {
       let voices = voices_ident(poly_id);
-      quote!(vec![0.0; #voices])
-    }
-    (ValueKind::Bool, Domain::Mono) => quote!(false),
-    (ValueKind::Bool, Domain::Poly { poly_id }) => {
-      let voices = voices_ident(poly_id);
-      quote!(vec![false; #voices])
-    }
-    (ValueKind::Enum, Domain::Mono) => {
-      let (path, first_variant) = enum_parts(buffer);
-      quote!(#path::#first_variant)
-    }
-    (ValueKind::Enum, Domain::Poly { poly_id }) => {
-      let (path, first_variant) = enum_parts(buffer);
-      let voices = voices_ident(poly_id);
-      quote!(vec![#path::#first_variant; #voices])
+      quote!(vec![Default::default(); #voices])
     }
     (ValueKind::Number, _) => unreachable!("Number is a port kind, never the kind of a buffer"),
   }
@@ -493,8 +471,8 @@ fn read_expression(source: &BufferRef, consumer: &Domain) -> TokenStream {
     (ValueKind::Events, true) => quote!(&self.state.#field[voice]),
     (ValueKind::Signal, false) => quote!(&self.state.#field[..frames]),
     (ValueKind::Signal, true) => quote!(&self.state.#field.voice(voice)[..frames]),
-    (ValueKind::Float | ValueKind::Bool | ValueKind::Enum, false) => quote!(self.state.#field),
-    (ValueKind::Float | ValueKind::Bool | ValueKind::Enum, true) => quote!(self.state.#field[voice]),
+    (ValueKind::Parameter, false) => quote!(self.state.#field),
+    (ValueKind::Parameter, true) => quote!(self.state.#field[voice]),
     (ValueKind::Number, _) => unreachable!("Number is a port kind, never the kind of a buffer"),
   }
 }
@@ -508,8 +486,8 @@ fn write_expression(output: &BufferRef) -> TokenStream {
     (ValueKind::Events, true) => quote!(&mut self.state.#field[voice]),
     (ValueKind::Signal, false) => quote!(&mut self.state.#field[..frames]),
     (ValueKind::Signal, true) => quote!(&mut self.state.#field.voice_mut(voice)[..frames]),
-    (ValueKind::Float | ValueKind::Bool | ValueKind::Enum, false) => quote!(&mut self.state.#field),
-    (ValueKind::Float | ValueKind::Bool | ValueKind::Enum, true) => quote!(&mut self.state.#field[voice]),
+    (ValueKind::Parameter, false) => quote!(&mut self.state.#field),
+    (ValueKind::Parameter, true) => quote!(&mut self.state.#field[voice]),
     (ValueKind::Number, _) => unreachable!("Number is a port kind, never the kind of a buffer"),
   }
 }
@@ -573,11 +551,9 @@ fn only_connection(node: &AnalyzedNode) -> Result<&Connection> {
     .ok_or_else(|| eyre!("node '{}' has no connected input", node.id))
 }
 
-/// The path of a buffer's enum and its first variant. The library resolver has checked that both are valid Rust.
-fn enum_parts(buffer: &BufferRef) -> (syn::Path, Ident) {
-  let enum_type = buffer.enum_type.as_ref().expect("a buffer of kind Enum has an enum type");
-  let path = parse_path(&enum_type.path).expect("the library resolver checks enum paths");
-  (path, format_ident!("{}", enum_type.first_variant))
+/// How the buffer's value type is named in generated code. The library resolver has checked that the path is valid Rust.
+fn value_type_path(buffer: &BufferRef) -> syn::Path {
+  parse_path(&buffer.value_type.path).expect("the library resolver checks value type paths")
 }
 
 fn parse_path(path: &str) -> Result<syn::Path> {
@@ -588,7 +564,7 @@ fn parse_path(path: &str) -> Result<syn::Path> {
 mod tests {
   use super::*;
   use crate::compilation_steps::library_resolver::library_resolver::test_support::std_catalog;
-  use crate::compilation_steps::patch_code_generator::catalog::{EnumType, PortSpec, StaticCatalog};
+  use crate::compilation_steps::patch_code_generator::catalog::{PortSpec, StaticCatalog, ValueType};
   use crate::compilation_steps::patch_file_parser::patch_graph::PatchGraph;
 
   const SINE_PATCH: &str = r#"
@@ -778,30 +754,37 @@ mod tests {
     assert!(format!("{error:#}").contains("cycle"));
   }
 
-  fn color(name: &str) -> EnumType {
-    EnumType { path: format!("lib::{name}"), first_variant: "Dark".to_string() }
+  /// A type of the test library; `name` is what ports are matched by, and the alias is how generated code names it.
+  fn lib_type(name: &str, alias: &str) -> ValueType {
+    ValueType::new(name, &format!("lib::{alias}"))
   }
 
-  fn port(name: &str, kind: ValueKind, enum_type: Option<EnumType>, arity: Arity) -> PortSpec {
-    PortSpec { name: name.to_string(), kind, enum_type, arity, min_connections: 0, default: None }
+  fn port(name: &str, kind: ValueKind, value_type: ValueType, arity: Arity) -> PortSpec {
+    PortSpec { name: name.to_string(), kind, value_type, arity, min_connections: 0, default: None }
   }
 
   fn unit(type_path: &str, call_style: CallStyle, inputs: Vec<PortSpec>, outputs: Vec<PortSpec>) -> UnitSpec {
     UnitSpec { short_name: String::new(), type_path: type_path.to_string(), call_style, inputs, outputs }
   }
 
-  /// A knob that produces a number, a converter from the number to a `Color`, and a voice that
-  /// takes an optional `Color`. `lib::Shade` is a second enum for the mismatch tests.
-  fn enum_catalog() -> StaticCatalog {
+  /// Types a library can define: parameters of `Color` and `Shade`, signals of `Frame`, events of `Note`.
+  ///
+  /// A knob produces a number and converters turn it into a `Color` or a `Shade`; a voice takes an optional
+  /// `Color`. `frames` produces a signal of `Frame`, which `to-mono` turns into audio. `to-notes` makes
+  /// events of `Note` from MIDI and `note-voice` plays them. `midi-color` makes a `Color` from MIDI and
+  /// `midi-frames` a signal of `Frame`.
+  fn custom_type_catalog() -> StaticCatalog {
+    let required = Arity::Required;
+    let f32 = ValueType::f32;
     StaticCatalog::new([
-      ("lib/knob".to_string(), unit("lib::Knob", CallStyle::Module, vec![], vec![port("value", ValueKind::Float, None, Arity::Required)])),
+      ("lib/knob".to_string(), unit("lib::Knob", CallStyle::Module, vec![], vec![port("value", ValueKind::Parameter, f32(), required)])),
       (
         "lib/to-color".to_string(),
         unit(
           "lib::ToColor",
           CallStyle::Converter,
-          vec![port("input", ValueKind::Float, None, Arity::Required)],
-          vec![port("out", ValueKind::Enum, Some(color("Color")), Arity::Required)],
+          vec![port("input", ValueKind::Parameter, f32(), required)],
+          vec![port("out", ValueKind::Parameter, lib_type("Color", "ToColorOutValue"), required)],
         ),
       ),
       (
@@ -809,8 +792,17 @@ mod tests {
         unit(
           "lib::ToShade",
           CallStyle::Converter,
-          vec![port("input", ValueKind::Float, None, Arity::Required)],
-          vec![port("out", ValueKind::Enum, Some(color("Shade")), Arity::Required)],
+          vec![port("input", ValueKind::Parameter, f32(), required)],
+          vec![port("out", ValueKind::Parameter, lib_type("Shade", "ToShadeOutValue"), required)],
+        ),
+      ),
+      (
+        "lib/midi-color".to_string(),
+        unit(
+          "lib::MidiColor",
+          CallStyle::Converter,
+          vec![port("input", ValueKind::Events, ValueType::midi_event(), required)],
+          vec![port("out", ValueKind::Parameter, lib_type("Color", "MidiColorOutValue"), required)],
         ),
       ),
       (
@@ -818,14 +810,54 @@ mod tests {
         unit(
           "lib::Voice",
           CallStyle::Module,
-          vec![port("color", ValueKind::Enum, Some(color("Color")), Arity::Optional)],
-          vec![port("out", ValueKind::Signal, None, Arity::Required)],
+          vec![port("color", ValueKind::Parameter, lib_type("Color", "VoiceColorValue"), Arity::Optional)],
+          vec![port("out", ValueKind::Signal, f32(), required)],
+        ),
+      ),
+      (
+        "lib/frames".to_string(),
+        unit("lib::Frames", CallStyle::Module, vec![], vec![port("out", ValueKind::Signal, lib_type("Frame", "FramesOutValue"), required)]),
+      ),
+      (
+        "lib/midi-frames".to_string(),
+        unit(
+          "lib::MidiFrames",
+          CallStyle::Module,
+          vec![port("input", ValueKind::Events, ValueType::midi_event(), required)],
+          vec![port("out", ValueKind::Signal, lib_type("Frame", "MidiFramesOutValue"), required)],
+        ),
+      ),
+      (
+        "lib/to-mono".to_string(),
+        unit(
+          "lib::ToMono",
+          CallStyle::Module,
+          vec![port("input", ValueKind::Signal, lib_type("Frame", "ToMonoInputValue"), required)],
+          vec![port("out", ValueKind::Signal, f32(), required)],
+        ),
+      ),
+      (
+        "lib/to-notes".to_string(),
+        unit(
+          "lib::ToNotes",
+          CallStyle::Converter,
+          vec![port("input", ValueKind::Events, ValueType::midi_event(), required)],
+          vec![port("out", ValueKind::Events, lib_type("Note", "ToNotesOutValue"), required)],
+        ),
+      ),
+      (
+        "lib/note-voice".to_string(),
+        unit(
+          "lib::NoteVoice",
+          CallStyle::Module,
+          vec![port("notes", ValueKind::Events, lib_type("Note", "NoteVoiceNotesValue"), required)],
+          vec![port("out", ValueKind::Signal, f32(), required)],
         ),
       ),
     ])
   }
 
-  fn enum_patch(converter: &str) -> PatchGraph {
+  fn custom_type_patch(converter: &str) -> PatchGraph {
     format!(
       r#"
 {{
@@ -847,17 +879,22 @@ mod tests {
     .unwrap()
   }
 
-  #[test]
-  fn an_enum_parameter_is_a_buffer_of_the_enum_that_starts_with_its_first_variant() {
-    let source = generate_patch_source(&enum_patch("lib/to-color"), &enum_catalog()).unwrap();
+  fn generate(json: &str) -> eyre::Result<String> {
+    let graph: PatchGraph = json.parse().unwrap();
+    generate_patch_source(&graph, &custom_type_catalog())
+  }
 
-    assert!(contains_code(&source, "convert_0__out: lib::Color"), "{source}");
-    assert!(contains_code(&source, "convert_0__out: lib::Color::Dark"), "{source}");
+  #[test]
+  fn a_parameter_of_a_custom_type_is_a_buffer_of_that_type_that_starts_with_its_default() {
+    let source = generate_patch_source(&custom_type_patch("lib/to-color"), &custom_type_catalog()).unwrap();
+
+    assert!(contains_code(&source, "convert_0__out: lib::ToColorOutValue"), "{source}");
+    assert!(contains_code(&source, "convert_0__out: Default::default()"), "{source}");
     assert!(contains_code(&source, "Inputs::new(Some(self.state.convert_0__out))"), "{source}");
   }
 
   #[test]
-  fn an_unconnected_optional_enum_parameter_is_none() {
+  fn an_unconnected_optional_parameter_is_none() {
     let json = r#"
 {
   "nodes": [
@@ -869,24 +906,23 @@ mod tests {
   ]
 }
 "#;
-    let graph: PatchGraph = json.parse().unwrap();
 
-    let source = generate_patch_source(&graph, &enum_catalog()).unwrap();
+    let source = generate(json).unwrap();
 
     assert!(contains_code(&source, "Inputs::new(None)"), "{source}");
   }
 
   #[test]
-  fn rejects_an_enum_parameter_fed_by_another_enum() {
-    let error = generate_patch_source(&enum_patch("lib/to-shade"), &enum_catalog()).unwrap_err();
+  fn rejects_a_parameter_fed_by_another_type() {
+    let error = generate_patch_source(&custom_type_patch("lib/to-shade"), &custom_type_catalog()).unwrap_err();
 
     let message = format!("{error:#}");
     assert!(message.contains("type mismatch on 'voice_0.color'"), "{message}");
-    assert!(message.contains("expected enum lib::Color, but 'convert_0.out' provides enum lib::Shade"), "{message}");
+    assert!(message.contains("expected Parameter of Color, but 'convert_0.out' provides Parameter of Shade"), "{message}");
   }
 
   #[test]
-  fn rejects_an_enum_parameter_fed_by_a_number() {
+  fn rejects_a_parameter_of_a_custom_type_fed_by_a_number() {
     let json = r#"
 {
   "nodes": [
@@ -900,10 +936,154 @@ mod tests {
   ]
 }
 "#;
-    let graph: PatchGraph = json.parse().unwrap();
 
-    let error = generate_patch_source(&graph, &enum_catalog()).unwrap_err();
+    let error = generate(json).unwrap_err();
 
-    assert!(format!("{error:#}").contains("expected enum lib::Color, but 'knob_0.value' provides Float"), "{error:#}");
+    assert!(format!("{error:#}").contains("expected Parameter of Color, but 'knob_0.value' provides Parameter of f32"), "{error:#}");
+  }
+
+  #[test]
+  fn a_signal_of_a_custom_type_is_a_buffer_of_that_type_that_starts_with_its_default() {
+    let json = r#"
+{
+  "nodes": [
+    { "id": "frames_0", "kind": "module", "unit": "lib/frames" },
+    { "id": "to_mono_0", "kind": "module", "unit": "lib/to-mono" },
+    { "id": "audio_out_0", "kind": "interface", "interface": "audio_out" }
+  ],
+  "edges": [
+    { "from": "frames_0.out", "to": "to_mono_0.input" },
+    { "from": "to_mono_0.out", "to": "audio_out_0.in" }
+  ]
+}
+"#;
+
+    let source = generate(json).unwrap();
+
+    assert!(contains_code(&source, "frames_0__out: Vec<lib::FramesOutValue>"), "{source}");
+    assert!(contains_code(&source, "frames_0__out: vec![Default::default(); max_buffer_size]"), "{source}");
+    assert!(contains_code(&source, "Inputs::new(&self.state.frames_0__out[..frames])"), "{source}");
+  }
+
+  #[test]
+  fn rejects_a_signal_of_a_custom_type_where_audio_is_expected() {
+    let json = r#"
+{
+  "nodes": [
+    { "id": "frames_0", "kind": "module", "unit": "lib/frames" },
+    { "id": "audio_out_0", "kind": "interface", "interface": "audio_out" }
+  ],
+  "edges": [
+    { "from": "frames_0.out", "to": "audio_out_0.in" }
+  ]
+}
+"#;
+
+    let error = generate(json).unwrap_err();
+
+    assert!(format!("{error:#}").contains("expected Signal of f32, but 'frames_0.out' provides Signal of Frame"), "{error:#}");
+  }
+
+  const NOTES_PATCH: &str = r#"
+{
+  "nodes": [
+    { "id": "midi_in_0", "kind": "interface", "interface": "midi_in" },
+    { "id": "to_notes_0", "kind": "converter", "unit": "lib/to-notes" },
+    { "id": "note_voice_0", "kind": "module", "unit": "lib/note-voice" },
+    { "id": "audio_out_0", "kind": "interface", "interface": "audio_out" }
+  ],
+  "edges": [
+    { "from": "midi_in_0.midi_events", "to": "to_notes_0.input" },
+    { "from": "to_notes_0.out", "to": "note_voice_0.notes" },
+    { "from": "note_voice_0.out", "to": "audio_out_0.in" }
+  ]
+}
+"#;
+
+  #[test]
+  fn events_of_a_custom_type_are_a_vec_of_that_type() {
+    let source = generate(NOTES_PATCH).unwrap();
+
+    assert!(contains_code(&source, "to_notes_0__out: Vec<lib::ToNotesOutValue>"), "{source}");
+    assert!(contains_code(&source, "to_notes_0__out: Vec::new()"), "{source}");
+    assert!(contains_code(&source, "Inputs::new(&self.state.to_notes_0__out)"), "{source}");
+  }
+
+  #[test]
+  fn rejects_midi_where_events_of_a_custom_type_are_expected() {
+    let json = r#"
+{
+  "nodes": [
+    { "id": "midi_in_0", "kind": "interface", "interface": "midi_in" },
+    { "id": "note_voice_0", "kind": "module", "unit": "lib/note-voice" },
+    { "id": "audio_out_0", "kind": "interface", "interface": "audio_out" }
+  ],
+  "edges": [
+    { "from": "midi_in_0.midi_events", "to": "note_voice_0.notes" },
+    { "from": "note_voice_0.out", "to": "audio_out_0.in" }
+  ]
+}
+"#;
+
+    let error = generate(json).unwrap_err();
+
+    assert!(
+      format!("{error:#}").contains("expected Events of Note, but 'midi_in_0.midi_events' provides Events of MidiEvent"),
+      "{error:#}"
+    );
+  }
+
+  #[test]
+  fn in_a_poly_region_a_parameter_of_a_custom_type_has_one_value_per_voice() {
+    let json = r#"
+{
+  "nodes": [
+    { "id": "midi_in_0", "kind": "interface", "interface": "midi_in" },
+    { "id": "poly_0", "kind": "poly", "voices": 4 },
+    { "id": "midi_color_0", "kind": "converter", "unit": "lib/midi-color" },
+    { "id": "voice_0", "kind": "module", "unit": "lib/voice" },
+    { "id": "merge_0", "kind": "merge", "mode": "sum" },
+    { "id": "audio_out_0", "kind": "interface", "interface": "audio_out" }
+  ],
+  "edges": [
+    { "from": "midi_in_0.midi_events", "to": "poly_0.midi_events" },
+    { "from": "poly_0.out", "to": "midi_color_0.input" },
+    { "from": "midi_color_0.out", "to": "voice_0.color" },
+    { "from": "voice_0.out", "to": "merge_0.in" },
+    { "from": "merge_0.out", "to": "audio_out_0.in" }
+  ]
+}
+"#;
+
+    let source = generate(json).unwrap();
+
+    assert!(contains_code(&source, "poly_0__midi_color_0__out: Vec<lib::MidiColorOutValue>"), "{source}");
+    assert!(contains_code(&source, "poly_0__midi_color_0__out: vec![Default::default(); poly_0_voices]"), "{source}");
+    assert!(contains_code(&source, "Inputs::new(Some(self.state.poly_0__midi_color_0__out[voice]))"), "{source}");
+  }
+
+  #[test]
+  fn rejects_a_merge_of_a_signal_that_is_not_f32() {
+    let json = r#"
+{
+  "nodes": [
+    { "id": "midi_in_0", "kind": "interface", "interface": "midi_in" },
+    { "id": "poly_0", "kind": "poly", "voices": 4 },
+    { "id": "midi_frames_0", "kind": "module", "unit": "lib/midi-frames" },
+    { "id": "merge_0", "kind": "merge", "mode": "sum" },
+    { "id": "audio_out_0", "kind": "interface", "interface": "audio_out" }
+  ],
+  "edges": [
+    { "from": "midi_in_0.midi_events", "to": "poly_0.midi_events" },
+    { "from": "poly_0.out", "to": "midi_frames_0.input" },
+    { "from": "midi_frames_0.out", "to": "merge_0.in" },
+    { "from": "merge_0.out", "to": "audio_out_0.in" }
+  ]
+}
+"#;
+
+    let error = generate(json).unwrap_err();
+
+    assert!(format!("{error:#}").contains("expected Signal of f32, but 'midi_frames_0.out' provides Signal of Frame"), "{error:#}");
   }
 }

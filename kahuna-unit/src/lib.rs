@@ -1,9 +1,11 @@
 use kahuna_core::{Rate, StreamKind};
 use kahuna_unit_syntax::{
-    parse_enum, parse_unit, parse_value_operator, strip_input_attributes, Direction, PortConfiguration, UnitAttributes, UnitKind,
+    parse_enum, parse_unit, parse_value_operator, port_value_alias, strip_input_attributes, Direction, PortConfiguration, UnitAttributes,
+    UnitKind,
 };
 use proc_macro::TokenStream;
-use quote::{format_ident, quote};
+use quote::{format_ident, quote, quote_spanned};
+use syn::spanned::Spanned;
 use syn::{DeriveInput, ItemFn};
 
 struct GeneratedPort {
@@ -38,7 +40,8 @@ pub fn kahuna_value_operator(attribute: TokenStream, item: TokenStream) -> Token
 }
 
 /// Marks an enum as the value type of parameter ports, e.g. `Parameter<Option<NoiseColor>>`.
-/// The enum gets `Debug`, `Clone`, `Copy`, `PartialEq` and `Eq`, which the generated patch code relies on.
+/// The enum gets `Debug`, `Clone`, `Copy`, `PartialEq` and `Eq`, and `Default`, which is its first
+/// variant: a parameter or signal starts out with the default of its value type.
 #[proc_macro_attribute]
 pub fn kahuna_enum(attribute: TokenStream, item: TokenStream) -> TokenStream {
     match expand_enum(attribute.into(), item.into()) {
@@ -80,12 +83,15 @@ fn expand_module(attribute: proc_macro2::TokenStream, item: proc_macro2::TokenSt
     // prefixed with the struct name so several modules can share one Rust module
     let inputs_name = format_ident!("{}Inputs", struct_name);
     let outputs_name = format_ident!("{}Outputs", struct_name);
+    let value_type_items = module.ports.iter().map(|port| generate_value_type_items(struct_name, port));
 
     Ok(quote! {
         #(#struct_attributes)*
         #visibility struct #struct_name {
             #(#state_fields),*
         }
+
+        #(#value_type_items)*
 
         pub struct #inputs_name<'a> {
             #(#input_field_declarations)*
@@ -137,12 +143,15 @@ fn expand_converter(attribute: proc_macro2::TokenStream, item: proc_macro2::Toke
     // only the port descriptions: process() takes the input and output values directly
     let specifications = converter.ports(Direction::Input).map(|port| generate_input_port(port).specification)
       .chain(converter.ports(Direction::Output).map(|port| generate_output_port(port).specification));
+    let value_type_items = converter.ports.iter().map(|port| generate_value_type_items(struct_name, port));
 
     Ok(quote! {
         #(#struct_attributes)*
         #visibility struct #struct_name {
             #(#state_fields),*
         }
+
+        #(#value_type_items)*
 
         impl kahuna_core::KahunaConverter for #struct_name {
             const ID: &'static str = #unit_id;
@@ -160,11 +169,16 @@ fn expand_enum(attribute: proc_macro2::TokenStream, item: proc_macro2::TokenStre
     if !attribute.is_empty() {
         return Err(syn::Error::new_spanned(attribute, "#[kahuna_enum] takes no arguments"));
     }
-    let item: syn::ItemEnum = syn::parse2(item)?;
+    let mut item: syn::ItemEnum = syn::parse2(item)?;
     parse_enum(&DeriveInput::from(item.clone()))?;
 
+    // parse_enum has checked that there is a first variant
+    if let Some(first_variant) = item.variants.first_mut() {
+        first_variant.attrs.push(syn::parse_quote!(#[default]));
+    }
+
     Ok(quote! {
-        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
         #item
     })
 }
@@ -183,6 +197,23 @@ fn expand_value_operator(attribute: proc_macro2::TokenStream, item: proc_macro2:
     }
 
     Ok(quote! { #function })
+}
+
+/// For one port: the alias generated patch code names the wire's type with, and the check that the
+/// type may travel through a cable. The check is spanned at the type, so the compiler points there.
+fn generate_value_type_items(struct_name: &syn::Ident, port: &PortConfiguration) -> proc_macro2::TokenStream {
+    let alias = format_ident!("{}", port_value_alias(&struct_name.to_string(), &port.identifier.to_string()));
+    let value_type = &port.value_type;
+    let check = match port.stream_kind {
+        StreamKind::Signal => quote! { signal_value },
+        StreamKind::Parameter => quote! { parameter_value },
+        StreamKind::Event => quote! { event_value },
+    };
+
+    quote_spanned! { value_type.span() =>
+        pub type #alias = #value_type;
+        const _: () = kahuna_core::wire::#check::<#value_type>();
+    }
 }
 
 fn generate_input_port(port: &PortConfiguration) -> GeneratedPort {

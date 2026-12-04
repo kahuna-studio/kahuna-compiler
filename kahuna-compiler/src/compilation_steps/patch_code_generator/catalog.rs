@@ -8,29 +8,47 @@ pub trait UnitCatalog {
 pub enum ValueKind {
   Events,
   Signal,
-  Float,
-  Bool,
-  /// A `#[kahuna_enum]` parameter; which enum is in `enum_type` of the port or buffer.
-  Enum,
+  Parameter,
   /// Ports of value operators only: an audio signal or a parameter, whichever is connected.
-  /// Never the kind of a buffer; an operator's output resolves to `Signal` or `Float`.
+  /// Never the kind of a buffer; an operator's output resolves to `Signal` or `Parameter`.
   Number,
 }
 
 impl ValueKind {
   /// Whether a port of this kind takes a connection from a buffer of `source` kind.
   pub fn accepts(self, source: ValueKind) -> bool {
-    self == source || (self == ValueKind::Number && matches!(source, ValueKind::Signal | ValueKind::Float))
+    self == source || (self == ValueKind::Number && matches!(source, ValueKind::Signal | ValueKind::Parameter))
   }
 }
 
-/// An enum a parameter carries, as generated code names it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EnumType {
-  /// From the library's crate on, e.g. `kahuna_std::modules::noise::NoiseColor`.
+/// What a wire carries besides its kind: the type of each event, sample or parameter value.
+#[derive(Debug, Clone)]
+pub struct ValueType {
+  /// What decides whether two ports fit, and what error messages call the type: the name as written
+  /// in the unit, with `Unipolar` and `Bipolar` as `f32`, which they are aliases of. Two different
+  /// types with the same name pass here and are stopped by rustc when the generated crate is built.
+  pub name: String,
+  /// How generated code names the type. For the port of a unit it is the alias the unit macro defines,
+  /// e.g. `kahuna_std::modules::noise::NoiseColorValue`, since the type itself may not be in scope there.
   pub path: String,
-  /// The value the enum's buffers start with.
-  pub first_variant: String,
+}
+
+impl ValueType {
+  pub fn new(name: &str, path: &str) -> Self {
+    Self { name: name.to_string(), path: path.to_string() }
+  }
+
+  pub fn f32() -> Self {
+    Self::new("f32", "f32")
+  }
+
+  pub fn midi_event() -> Self {
+    Self::new("MidiEvent", "MidiEvent")
+  }
+
+  pub fn matches(&self, other: &ValueType) -> bool {
+    self.name == other.name
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,8 +62,7 @@ pub enum Arity {
 pub struct PortSpec {
   pub name: String,
   pub kind: ValueKind,
-  /// Present exactly when `kind` is `Enum`.
-  pub enum_type: Option<EnumType>,
+  pub value_type: ValueType,
   pub arity: Arity,
   /// Variadic ports only.
   pub min_connections: usize,
@@ -101,15 +118,15 @@ impl UnitCatalog for StaticCatalog {
 }
 
 impl PortSpec {
-  pub fn required(name: &str, kind: ValueKind) -> Self {
-    Self::with_arity(name, kind, Arity::Required)
+  pub fn required(name: &str, kind: ValueKind, value_type: ValueType) -> Self {
+    Self::with_arity(name, kind, value_type, Arity::Required)
   }
 
-  fn with_arity(name: &str, kind: ValueKind, arity: Arity) -> Self {
+  fn with_arity(name: &str, kind: ValueKind, value_type: ValueType, arity: Arity) -> Self {
     Self {
       name: name.to_string(),
       kind,
-      enum_type: None,
+      value_type,
       arity,
       min_connections: 0,
       default: None,

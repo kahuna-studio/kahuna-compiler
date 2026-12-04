@@ -1,6 +1,6 @@
 use eyre::{bail, ensure, eyre, Result, WrapErr};
 use std::collections::{BTreeSet, HashMap, HashSet};
-use crate::compilation_steps::patch_code_generator::catalog::{Arity, CallStyle, EnumType, PortSpec, UnitCatalog, UnitSpec, ValueKind};
+use crate::compilation_steps::patch_code_generator::catalog::{Arity, CallStyle, PortSpec, UnitCatalog, UnitSpec, ValueKind, ValueType};
 use crate::compilation_steps::patch_file_parser::patch_graph::{Edge, Node, PatchGraph};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,8 +30,7 @@ pub struct BufferRef {
   pub node_id: String,
   pub port_name: String,
   pub kind: ValueKind,
-  /// Present exactly when `kind` is `Enum`.
-  pub enum_type: Option<EnumType>,
+  pub value_type: ValueType,
   pub domain: Domain,
 }
 
@@ -127,7 +126,7 @@ fn analyze_node(
       node_id: node.id().to_string(),
       port_name: port.name.clone(),
       kind: resolved_output_kind(port.kind, &inputs),
-      enum_type: port.enum_type.clone(),
+      value_type: port.value_type.clone(),
       domain: output_domain.clone(),
     })
     .collect();
@@ -193,17 +192,17 @@ fn port_specs(behavior: &Behavior) -> (Vec<PortSpec>, Vec<PortSpec>) {
   match behavior {
     Behavior::MidiIn => (
       vec![],
-      vec![PortSpec::required("midi_events", ValueKind::Events)],
+      vec![PortSpec::required("midi_events", ValueKind::Events, ValueType::midi_event())],
     ),
-    Behavior::AudioOut => (vec![PortSpec::required("in", ValueKind::Signal)], vec![]),
+    Behavior::AudioOut => (vec![PortSpec::required("in", ValueKind::Signal, ValueType::f32())], vec![]),
     Behavior::VoiceAllocator { .. } => (
-      vec![PortSpec::required("midi_events", ValueKind::Events)],
-      vec![PortSpec::required("out", ValueKind::Events)],
+      vec![PortSpec::required("midi_events", ValueKind::Events, ValueType::midi_event())],
+      vec![PortSpec::required("out", ValueKind::Events, ValueType::midi_event())],
     ),
     Behavior::Unit { spec } => (spec.inputs.clone(), spec.outputs.clone()),
     Behavior::Merge { .. } => (
-      vec![PortSpec::required("in", ValueKind::Signal)],
-      vec![PortSpec::required("out", ValueKind::Signal)],
+      vec![PortSpec::required("in", ValueKind::Signal, ValueType::f32())],
+      vec![PortSpec::required("out", ValueKind::Signal, ValueType::f32())],
     ),
   }
 }
@@ -316,28 +315,25 @@ fn resolved_output_kind(kind: ValueKind, inputs: &[ResolvedInput]) -> ValueKind 
     .iter()
     .flat_map(|input| &input.connections)
     .any(|connection| connection.source.kind == ValueKind::Signal);
-  if any_signal { ValueKind::Signal } else { ValueKind::Float }
+  if any_signal { ValueKind::Signal } else { ValueKind::Parameter }
 }
 
-/// The kind as an error message names it; an enum by its path.
-fn describe_kind(kind: ValueKind, enum_type: &Option<EnumType>) -> String {
-  match enum_type {
-    Some(enum_type) => format!("enum {}", enum_type.path),
-    None => format!("{kind:?}"),
-  }
+/// What an error message calls a wire: its kind and the type it carries, e.g. `Signal of f32`.
+fn describe(kind: ValueKind, value_type: &ValueType) -> String {
+  format!("{kind:?} of {}", value_type.name)
 }
 
 fn validate_connections(node_id: &str, port: &PortSpec, connections: &[Connection]) -> Result<()> {
   if let Some(mismatch) = connections.iter().find(|connection| {
-    !port.kind.accepts(connection.source.kind) || port.enum_type != connection.source.enum_type
+    !port.kind.accepts(connection.source.kind) || !port.value_type.matches(&connection.source.value_type)
   }) {
     bail!(
             "type mismatch on '{node_id}.{}': expected {}, but '{}.{}' provides {}",
             port.name,
-            describe_kind(port.kind, &port.enum_type),
+            describe(port.kind, &port.value_type),
             mismatch.source.node_id,
             mismatch.source.port_name,
-            describe_kind(mismatch.source.kind, &mismatch.source.enum_type)
+            describe(mismatch.source.kind, &mismatch.source.value_type)
         );
   }
 

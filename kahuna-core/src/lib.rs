@@ -4,6 +4,7 @@ pub mod port_manifest;
 pub mod midi;
 pub mod patch;
 pub mod io_nodes;
+pub mod wire;
 
 use std::any::TypeId;
 pub use crate::midi::MidiEvent;
@@ -31,7 +32,7 @@ pub trait StreamType {
     const DEFAULT_RATE: Option<Rate>;
 }
 
-impl<T: 'static> StreamType for Signal<T> {
+impl<T: Copy + Default + 'static> StreamType for Signal<T> {
     type Value = T;
     type Input<'a> = &'a [T];
     type Output<'a> = &'a mut [T];
@@ -39,7 +40,7 @@ impl<T: 'static> StreamType for Signal<T> {
     const DEFAULT_RATE: Option<Rate> = Some(Rate::AudioRate);
 }
 
-impl<T: 'static> StreamType for Parameter<T> {
+impl<T: Copy + Default + 'static> StreamType for Parameter<T> {
     type Value = T;
     type Input<'a> = T;
     type Output<'a> = &'a mut T;
@@ -47,7 +48,7 @@ impl<T: 'static> StreamType for Parameter<T> {
     const DEFAULT_RATE: Option<Rate> = Some(Rate::ControlRate);
 }
 
-impl<T: 'static> StreamType for Event<T> {
+impl<T: Clone + 'static> StreamType for Event<T> {
     type Value = T;
     type Input<'a> = &'a [T];
     type Output<'a> = &'a mut Vec<T>;

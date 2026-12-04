@@ -146,15 +146,29 @@ and `process()` receives `None` when nothing is connected. The `filter` unit use
 parameter, was rejected because wiring already says what the patch means. `Option` is accepted only on parameter
 inputs: signals and events have no "not connected" value that `process()` could branch on per block.
 
-**A parameter can carry an enum.** A plain enum marked `#[kahuna_enum]` is the value type of a parameter port, e.g.
-`Parameter<Option<NoiseColor>>` on the `noise` unit. The macro adds `Debug`, `Clone`, `Copy`, `PartialEq` and `Eq`;
-variants carry no data. The manifest lists each enum under `enums` with its name, its path in the library and its
-variants as written, and a port refers to its enum by that name, so an enum is usable by the units of its own library
-and its names are unique within a library. In the generated patch, an enum wire is a plain `Copy` value like a float
-one, starting with the enum's first variant. Two enum ports connect only if they carry the same enum. A patch has no
-constants, so the only way to put a value on an enum wire is a converter that outputs the enum; an unconnected optional
-enum port gets `None`. Which enum values the host can automate is open: automation parameters are stepped floats, which
-fits an index into the variants.
+**A port can carry any value type that may travel through a cable.** `Signal<T>`, `Parameter<T>` and `Event<T>` take
+the `T` the unit's author writes: a number, a bool, an enum, a struct such as a stereo frame. The rule is `Copy +
+Default + 'static` for signals and parameters, which are copied between buffers and start out as `T::default()`, and
+`Clone + 'static` for events, which only exist when they happen and need no default (`MidiEvent` has none). The unit
+macros check every port against it, spanned at the port's type, so a violation is reported where the type is written.
+Nothing converts implicitly: two ports connect when their types have the same name, with `Unipolar` and `Bipolar`
+counting as `f32`, and a value of another type needs a converter that outputs it. A library defines such a converter
+the same way as any other unit.
+
+The manifest only has a type as written in the unit, which may not be in scope in the generated crate, so the macros
+define an alias per port, `{Unit}{Port}Value` (`NoiseColorValue` for the port `color` of `Noise`), next to the unit.
+The generated patch names the buffer of a wire through the alias of the port that produces it. Types are compared by
+name: two different types with the same name are not caught by the compiler but by rustc, when it builds the generated
+crate. The interface nodes, `poly`, `merge` and the value operators stay at `MidiEvent` and `f32`; `merge` follows
+once it can combine other types.
+
+**An enum is the simplest custom type.** A plain enum marked `#[kahuna_enum]` is the value type of parameter ports,
+e.g. `Parameter<Option<NoiseColor>>` on the `noise` unit. The macro adds `Debug`, `Clone`, `Copy`, `PartialEq`, `Eq`
+and `Default`, which is the first variant; variants carry no data. The manifest lists each enum under `enums` with its
+name, its path in the library and its variants as written, for tools such as the IDE; the compiler does not need the
+list to connect ports. A patch has no constants, so the only way to put a value on an enum wire is a converter that
+outputs the enum; an unconnected optional enum port gets `None`. Which enum values the host can automate is open:
+automation parameters are stepped floats, which fits an index into the variants.
 
 **Units are referenced by id, not by Rust path.** An id defaults to the struct name in kebab-case
 (`AdsrEnvelope` → `adsr-envelope`) and can be pinned with `#[kahuna_module(id = "...")]`, so renaming or moving a

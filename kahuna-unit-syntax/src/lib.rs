@@ -5,7 +5,7 @@
 //! manifest generator, which reads unit libraries without compiling them. Keeping one parser
 //! guarantees that both always agree on a unit's id and ports.
 
-use heck::ToKebabCase;
+use heck::{ToKebabCase, ToUpperCamelCase};
 use kahuna_core::{Rate, StreamKind};
 use syn::parse::ParseStream;
 use syn::{Data, DeriveInput, Expr, Field, Fields, GenericArgument, Ident, Lit, PathArguments, Type, UnOp};
@@ -76,6 +76,13 @@ fn validate_converter_ports(input: &DeriveInput, ports: &[PortConfiguration]) ->
 /// The id a unit gets when none is set explicitly: its struct name in kebab-case.
 pub fn default_unit_id(struct_name: &Ident) -> String {
     struct_name.to_string().to_kebab_case()
+}
+
+/// The name of the type alias the unit macros define for a port's value type, e.g. `NoiseColorValue`
+/// for the port `color` of `Noise`. Generated patch code names the type of a wire through it, since
+/// the manifest only has the type as written in the unit, which may not be in scope there.
+pub fn port_value_alias(struct_name: &str, port_name: &str) -> String {
+    format!("{struct_name}{}Value", port_name.to_upper_camel_case())
 }
 
 /// The explicit id if there is one, else the default; either way it must be a valid id.
@@ -294,6 +301,12 @@ mod tests {
 
     fn parse_struct(source: &str) -> DeriveInput {
         syn::parse_str(source).unwrap()
+    }
+
+    #[test]
+    fn the_value_type_alias_of_a_port_is_named_after_the_unit_and_the_port() {
+        assert_eq!(port_value_alias("Noise", "color"), "NoiseColorValue");
+        assert_eq!(port_value_alias("MidiEventToGateParameter", "midi_events"), "MidiEventToGateParameterMidiEventsValue");
     }
 
     #[test]

@@ -13,10 +13,16 @@ use kahuna_core::{
 pub struct PatchState {
     midi_in_0__midi_events: Vec<MidiEvent>,
     poly_0__out: Vec<Vec<MidiEvent>>,
-    poly_0__to_freq_0__out: Vec<f32>,
-    poly_0__sine_0__out: PolyBuffer<f32>,
-    poly_0__to_gate_0__out: Vec<bool>,
-    poly_0__adsr_0__envelope: PolyBuffer<f32>,
+    poly_0__to_freq_0__out: Vec<
+        kahuna_std::converters::midi_event_to_frequency_parameter::MidiEventToFrequencyParameterOutValue,
+    >,
+    poly_0__sine_0__out: PolyBuffer<kahuna_std::modules::sine_osc::SineOscOutValue>,
+    poly_0__to_gate_0__out: Vec<
+        kahuna_std::converters::midi_event_to_gate_parameter::MidiEventToGateParameterOutValue,
+    >,
+    poly_0__adsr_0__envelope: PolyBuffer<
+        kahuna_std::modules::adsr_envelope::AdsrEnvelopeEnvelopeValue,
+    >,
     poly_0__multiply_0__out: PolyBuffer<f32>,
     merge_0__out: Vec<f32>,
 }
@@ -25,12 +31,12 @@ impl PatchState {
         Self {
             midi_in_0__midi_events: Vec::new(),
             poly_0__out: (0..poly_0_voices).map(|_| Vec::new()).collect(),
-            poly_0__to_freq_0__out: vec![0.0; poly_0_voices],
+            poly_0__to_freq_0__out: vec![Default::default(); poly_0_voices],
             poly_0__sine_0__out: PolyBuffer::new(poly_0_voices, max_buffer_size),
-            poly_0__to_gate_0__out: vec![false; poly_0_voices],
+            poly_0__to_gate_0__out: vec![Default::default(); poly_0_voices],
             poly_0__adsr_0__envelope: PolyBuffer::new(poly_0_voices, max_buffer_size),
             poly_0__multiply_0__out: PolyBuffer::new(poly_0_voices, max_buffer_size),
-            merge_0__out: vec![0.0; max_buffer_size],
+            merge_0__out: vec![Default::default(); max_buffer_size],
         }
     }
 }
