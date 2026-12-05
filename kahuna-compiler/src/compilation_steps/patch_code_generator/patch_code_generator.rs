@@ -36,7 +36,7 @@ fn emit_imports() -> TokenStream {
                 MidiEvent,
             },
             patch::KahunaPatch,
-            KahunaConverter, KahunaModule, ModuleEnv,
+            KahunaConverter, KahunaModule, Mix, ModuleEnv,
         };
     }
 }
@@ -314,6 +314,7 @@ fn emit_node_call(node: &AnalyzedNode) -> Result<TokenStream> {
   }
 }
 
+/// Sums the voices, or averages them; the values can be of any type that implements `Mix`.
 fn emit_merge(node: &AnalyzedNode, mode: MergeMode) -> Result<TokenStream> {
   let source = &only_connection(node)?.source;
   let Domain::Poly { poly_id } = &source.domain else {
@@ -323,17 +324,23 @@ fn emit_merge(node: &AnalyzedNode, mode: MergeMode) -> Result<TokenStream> {
   let voices = voices_ident(poly_id);
   let source_field = buffer_field(source);
   let output_field = buffer_field(only_output(node)?);
+  // The values are combined with `Mix`; rustc reports a value type that does not implement it.
   let contribution = match mode {
-    MergeMode::Average => quote!(voice_samples[frame] / self.#voices as f32),
+    MergeMode::Average => quote!(Mix::scale(voice_samples[frame], gain)),
     MergeMode::Sum => quote!(voice_samples[frame]),
+  };
+  let gain = match mode {
+    MergeMode::Average => quote!(let gain = 1.0 / self.#voices as f32;),
+    MergeMode::Sum => quote!(),
   };
 
   Ok(quote! {
-        self.state.#output_field[..frames].fill(0.0);
+        self.state.#output_field[..frames].fill(Default::default());
+        #gain
         for voice in 0..self.#voices {
             let voice_samples = self.state.#source_field.voice(voice);
             for frame in 0..frames {
-                self.state.#output_field[frame] += #contribution;
+                self.state.#output_field[frame] = Mix::add(self.state.#output_field[frame], #contribution);
             }
         }
     })
@@ -606,7 +613,12 @@ mod tests {
          self.state.poly_0__sine_osc_0__out.voice(voice)[frame], \
          self.state.poly_0__adsr_0__envelope.voice(voice)[frame])"
     ), "{source}");
-    assert!(contains_code(&source, "self.state.merge_0__out[..frames].fill(0.0)"));
+    assert!(contains_code(&source, "self.state.merge_0__out[..frames].fill(Default::default())"));
+    assert!(contains_code(&source, "let gain = 1.0 / self.poly_0_voices as f32"), "{source}");
+    assert!(contains_code(
+      &source,
+      "self.state.merge_0__out[frame] = Mix::add(self.state.merge_0__out[frame], Mix::scale(voice_samples[frame], gain))"
+    ), "{source}");
     assert!(contains_code(&source, "self.audio_out_0.process"));
   }
 
@@ -1062,8 +1074,40 @@ mod tests {
     assert!(contains_code(&source, "Inputs::new(Some(self.state.poly_0__midi_color_0__out[voice]))"), "{source}");
   }
 
+  const FRAMES_MERGE_PATCH: &str = r#"
+{
+  "nodes": [
+    { "id": "midi_in_0", "kind": "interface", "interface": "midi_in" },
+    { "id": "poly_0", "kind": "poly", "voices": 4 },
+    { "id": "midi_frames_0", "kind": "module", "unit": "lib/midi-frames" },
+    { "id": "merge_0", "kind": "merge", "mode": "sum" },
+    { "id": "to_mono_0", "kind": "module", "unit": "lib/to-mono" },
+    { "id": "audio_out_0", "kind": "interface", "interface": "audio_out" }
+  ],
+  "edges": [
+    { "from": "midi_in_0.midi_events", "to": "poly_0.midi_events" },
+    { "from": "poly_0.out", "to": "midi_frames_0.input" },
+    { "from": "midi_frames_0.out", "to": "merge_0.in" },
+    { "from": "merge_0.out", "to": "to_mono_0.input" },
+    { "from": "to_mono_0.out", "to": "audio_out_0.in" }
+  ]
+}
+"#;
+
   #[test]
-  fn rejects_a_merge_of_a_signal_that_is_not_f32() {
+  fn a_merge_takes_the_type_of_the_signal_it_merges() {
+    let source = generate(FRAMES_MERGE_PATCH).unwrap();
+
+    assert!(contains_code(&source, "merge_0__out: Vec<lib::MidiFramesOutValue>"), "{source}");
+    assert!(contains_code(&source, "self.state.merge_0__out[..frames].fill(Default::default())"), "{source}");
+    assert!(
+      contains_code(&source, "self.state.merge_0__out[frame] = Mix::add(self.state.merge_0__out[frame], voice_samples[frame])"),
+      "{source}"
+    );
+  }
+
+  #[test]
+  fn the_output_of_a_merge_only_fits_ports_of_the_merged_type() {
     let json = r#"
 {
   "nodes": [
@@ -1084,6 +1128,37 @@ mod tests {
 
     let error = generate(json).unwrap_err();
 
-    assert!(format!("{error:#}").contains("expected Signal of f32, but 'midi_frames_0.out' provides Signal of Frame"), "{error:#}");
+    assert!(
+      format!("{error:#}").contains("expected Signal of f32, but 'merge_0.out' provides Signal of Frame"),
+      "{error:#}"
+    );
+  }
+
+  #[test]
+  fn rejects_a_merge_fed_by_a_parameter() {
+    let json = r#"
+{
+  "nodes": [
+    { "id": "midi_in_0", "kind": "interface", "interface": "midi_in" },
+    { "id": "poly_0", "kind": "poly", "voices": 4 },
+    { "id": "midi_color_0", "kind": "converter", "unit": "lib/midi-color" },
+    { "id": "merge_0", "kind": "merge", "mode": "sum" },
+    { "id": "audio_out_0", "kind": "interface", "interface": "audio_out" }
+  ],
+  "edges": [
+    { "from": "midi_in_0.midi_events", "to": "poly_0.midi_events" },
+    { "from": "poly_0.out", "to": "midi_color_0.input" },
+    { "from": "midi_color_0.out", "to": "merge_0.in" },
+    { "from": "merge_0.out", "to": "audio_out_0.in" }
+  ]
+}
+"#;
+
+    let error = generate(json).unwrap_err();
+
+    assert!(
+      format!("{error:#}").contains("expected Signal of Color, but 'midi_color_0.out' provides Parameter of Color"),
+      "{error:#}"
+    );
   }
 }

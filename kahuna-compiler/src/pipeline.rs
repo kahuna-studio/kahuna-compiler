@@ -187,7 +187,7 @@ mod tests {
     assert_eq!(generated.instrument_name, "golden-synth");
     let source = &generated.source;
     assert!(contains_code(source, "for voice in 0..self.poly_0_voices"), "{source}");
-    assert!(contains_code(source, "self.state.merge_0__out[..frames].fill(0.0)"), "{source}");
+    assert!(contains_code(source, "self.state.merge_0__out[..frames].fill(Default::default())"), "{source}");
     assert!(contains_code(source, "self.audio_out_0.process"), "{source}");
     assert!(contains_code(source, "kahuna_std::value_operators::arithmetic::multiply("), "{source}");
     assert!(

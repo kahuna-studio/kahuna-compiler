@@ -7,7 +7,7 @@ use kahuna_core::{
         polyphony::{poly_buffer::PolyBuffer, voice_allocator::VoiceAllocator},
         MidiEvent,
     },
-    patch::KahunaPatch, KahunaConverter, KahunaModule, ModuleEnv,
+    patch::KahunaPatch, KahunaConverter, KahunaModule, Mix, ModuleEnv,
 };
 #[allow(non_snake_case)]
 pub struct PatchState {
@@ -147,12 +147,15 @@ impl KahunaPatch for Patch {
                 }
             }
         }
-        self.state.merge_0__out[..frames].fill(0.0);
+        self.state.merge_0__out[..frames].fill(Default::default());
+        let gain = 1.0 / self.poly_0_voices as f32;
         for voice in 0..self.poly_0_voices {
             let voice_samples = self.state.poly_0__multiply_0__out.voice(voice);
             for frame in 0..frames {
-                self.state.merge_0__out[frame]
-                    += voice_samples[frame] / self.poly_0_voices as f32;
+                self.state.merge_0__out[frame] = Mix::add(
+                    self.state.merge_0__out[frame],
+                    Mix::scale(voice_samples[frame], gain),
+                );
             }
         }
         self.audio_out_0

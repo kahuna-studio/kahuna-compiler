@@ -4,10 +4,12 @@ pub mod port_manifest;
 pub mod midi;
 pub mod patch;
 pub mod io_nodes;
+pub mod mix;
 pub mod wire;
 
 use std::any::TypeId;
 pub use crate::midi::MidiEvent;
+pub use crate::mix::Mix;
 // ============================================================================
 // Core Reflection & Metadata Types
 // ============================================================================

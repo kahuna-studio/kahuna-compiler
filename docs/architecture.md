@@ -159,8 +159,14 @@ The manifest only has a type as written in the unit, which may not be in scope i
 define an alias per port, `{Unit}{Port}Value` (`NoiseColorValue` for the port `color` of `Noise`), next to the unit.
 The generated patch names the buffer of a wire through the alias of the port that produces it. Types are compared by
 name: two different types with the same name are not caught by the compiler but by rustc, when it builds the generated
-crate. The interface nodes, `poly`, `merge` and the value operators stay at `MidiEvent` and `f32`; `merge` follows
-once it can combine other types.
+crate. The interface nodes, `poly` and the value operators stay at `MidiEvent` and `f32`.
+
+**A merge combines signals of any type that implements `Mix`.** `Mix` (in `kahuna-core`) adds two values and scales
+one by a factor; zero is the type's `Default`. It is implemented for `f32` and, element by element, for arrays of up to
+32 values that are `Mix` themselves (the limit comes from `Default` for arrays), so a stereo frame `[f32; 2]` merges
+like a mono sample. A `merge` node takes the type of the signal it merges, and its output has that type. The modes
+`sum` and `average` need nothing else. A type without `Mix` is not caught by the compiler but by rustc, when it builds
+the generated crate. Only signals are merged so far; parameters and events of several voices have no merge yet.
 
 **An enum is the simplest custom type.** A plain enum marked `#[kahuna_enum]` is the value type of parameter ports,
 e.g. `Parameter<Option<NoiseColor>>` on the `noise` unit. The macro adds `Debug`, `Clone`, `Copy`, `PartialEq`, `Eq`

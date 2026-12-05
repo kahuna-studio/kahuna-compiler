@@ -117,7 +117,7 @@ fn analyze_node(
 
   let (run_domain, output_domain) = derive_domains(node, &sources)?;
   let behavior = behavior_of(node, catalog)?;
-  let (input_ports, output_ports) = port_specs(&behavior);
+  let (input_ports, output_ports) = port_specs(&behavior, &sources);
 
   let inputs = resolve_inputs(node.id(), &input_ports, &wired)?;
   let outputs = output_ports
@@ -188,7 +188,9 @@ fn unit_kind_name(call_style: &CallStyle) -> &'static str {
   }
 }
 
-fn port_specs(behavior: &Behavior) -> (Vec<PortSpec>, Vec<PortSpec>) {
+/// A merge has the type of the signal it merges, which the generated code combines with `Mix`.
+/// Without a connection it has none yet; the missing connection is reported when the inputs are resolved.
+fn port_specs(behavior: &Behavior, sources: &[BufferRef]) -> (Vec<PortSpec>, Vec<PortSpec>) {
   match behavior {
     Behavior::MidiIn => (
       vec![],
@@ -200,10 +202,13 @@ fn port_specs(behavior: &Behavior) -> (Vec<PortSpec>, Vec<PortSpec>) {
       vec![PortSpec::required("out", ValueKind::Events, ValueType::midi_event())],
     ),
     Behavior::Unit { spec } => (spec.inputs.clone(), spec.outputs.clone()),
-    Behavior::Merge { .. } => (
-      vec![PortSpec::required("in", ValueKind::Signal, ValueType::f32())],
-      vec![PortSpec::required("out", ValueKind::Signal, ValueType::f32())],
-    ),
+    Behavior::Merge { .. } => {
+      let merged = sources.first().map_or_else(ValueType::f32, |source| source.value_type.clone());
+      (
+        vec![PortSpec::required("in", ValueKind::Signal, merged.clone())],
+        vec![PortSpec::required("out", ValueKind::Signal, merged)],
+      )
+    }
   }
 }
 
