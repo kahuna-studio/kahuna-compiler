@@ -31,6 +31,16 @@ pub fn kahuna_converter(attribute: TokenStream, item: TokenStream) -> TokenStrea
     }
 }
 
+/// A frame around part of a patch that runs once per lane, e.g. once per voice. The inputs come from
+/// outside, the outputs hold one value per lane. `init` takes the number of lanes next to the environment.
+#[proc_macro_attribute]
+pub fn kahuna_region(attribute: TokenStream, item: TokenStream) -> TokenStream {
+    match expand_region(attribute.into(), item.into()) {
+        Ok(tokens) => tokens.into(),
+        Err(error) => error.to_compile_error().into(),
+    }
+}
+
 #[proc_macro_attribute]
 pub fn kahuna_value_operator(attribute: TokenStream, item: TokenStream) -> TokenStream {
     match expand_value_operator(attribute.into(), item.into()) {
@@ -160,6 +170,43 @@ fn expand_converter(attribute: proc_macro2::TokenStream, item: proc_macro2::Toke
             ];
             fn new(env: &kahuna_core::ModuleEnv) -> Self {
                 Self::init(env)
+            }
+        }
+    })
+}
+
+fn expand_region(attribute: proc_macro2::TokenStream, item: proc_macro2::TokenStream) -> syn::Result<proc_macro2::TokenStream> {
+    let attributes = UnitAttributes::parse(attribute)?;
+    let input: DeriveInput = syn::parse2(item)?;
+    let struct_name = &input.ident;
+    let struct_attributes = &input.attrs;
+    let visibility = &input.vis;
+
+    // parse: shared with the compiler's manifest generator, so both agree on id and ports
+    let region = parse_unit(UnitKind::Region, &input, &attributes)?;
+    let unit_id = &region.id;
+    let state_fields = &region.state_fields;
+
+    // only the port descriptions: process() takes the input values and the lanes of the outputs directly
+    let specifications = region.ports(Direction::Input).map(|port| generate_input_port(port).specification)
+      .chain(region.ports(Direction::Output).map(|port| generate_output_port(port).specification));
+    let value_type_items = region.ports.iter().map(|port| generate_value_type_items(struct_name, port));
+
+    Ok(quote! {
+        #(#struct_attributes)*
+        #visibility struct #struct_name {
+            #(#state_fields),*
+        }
+
+        #(#value_type_items)*
+
+        impl kahuna_core::KahunaRegion for #struct_name {
+            const ID: &'static str = #unit_id;
+            const PORTS: &'static [kahuna_core::PortSpecification] = &[
+                #(#specifications)*
+            ];
+            fn new(env: &kahuna_core::ModuleEnv, lanes: usize) -> Self {
+                Self::init(env, lanes)
             }
         }
     })

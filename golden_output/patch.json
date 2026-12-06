@@ -2,15 +2,14 @@
   "nodes": [
     { "id": "midi_in_0", "kind": "interface", "interface": "midi_in" },
 
-    { "id": "poly_0", "kind": "poly", "voices": 8 },
-
-    { "id": "to-freq_0", "kind": "converter", "unit": "kahuna-std/to-freq" },
-    { "id": "sine_0", "kind": "module", "unit": "kahuna-std/sine" },
-    { "id": "to-gate_0", "kind": "converter", "unit": "kahuna-std/to-gate" },
-    { "id": "adsr_0", "kind": "module", "unit": "kahuna-std/adsr" },
-    { "id": "multiply_0", "kind": "operator", "unit": "kahuna-std/multiply" },
-
-    { "id": "merge_0", "kind": "merge", "mode": "average" },
+    { "id": "poly_0", "kind": "region", "region": "kahuna-std/poly", "lanes": 8, "nodes": [
+      { "id": "to-freq_0", "kind": "converter", "unit": "kahuna-std/to-freq" },
+      { "id": "sine_0", "kind": "module", "unit": "kahuna-std/sine" },
+      { "id": "to-gate_0", "kind": "converter", "unit": "kahuna-std/to-gate" },
+      { "id": "adsr_0", "kind": "module", "unit": "kahuna-std/adsr" },
+      { "id": "multiply_0", "kind": "operator", "unit": "kahuna-std/multiply" },
+      { "id": "merge_0", "kind": "merge", "mode": "average" }
+    ] },
 
     { "id": "audio_out_0", "kind": "interface", "interface": "audio_out" }
   ],

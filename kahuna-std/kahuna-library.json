@@ -307,6 +307,26 @@
       ]
     },
     {
+      "id": "poly",
+      "kind": "region",
+      "rust_path": "regions::poly::Poly",
+      "ports": [
+        {
+          "direction": "input",
+          "name": "midi_events",
+          "stream_type": "event",
+          "value_type": "MidiEvent",
+          "required": false
+        },
+        {
+          "direction": "output",
+          "name": "out",
+          "stream_type": "event",
+          "value_type": "MidiEvent"
+        }
+      ]
+    },
+    {
       "id": "multiply",
       "kind": "value-operator",
       "rust_path": "value_operators::arithmetic::multiply",

@@ -1,13 +1,13 @@
 use kahuna_core::io_nodes::{AudioOutputNode, IoNodeFactory, MidiInputNode};
 use kahuna_core::midi::MidiEvent;
 use kahuna_core::midi::polyphony::poly_buffer::PolyBuffer;
-use kahuna_core::midi::polyphony::voice_allocator::VoiceAllocator;
 use kahuna_core::patch::KahunaPatch;
-use kahuna_core::{KahunaConverter, KahunaModule, ModuleEnv};
+use kahuna_core::{KahunaConverter, KahunaModule, KahunaRegion, ModuleEnv};
 use kahuna_std::converters::midi_event_to_frequency_parameter::MidiEventToFrequencyParameter;
 use kahuna_std::converters::midi_event_to_gate_parameter::MidiEventToGateParameter;
 use kahuna_std::modules::adsr_envelope::AdsrEnvelope;
 use kahuna_std::modules::sine_osc::SineOsc;
+use kahuna_std::regions::poly::Poly;
 
 #[allow(non_snake_case)]
 pub struct PatchState {
@@ -41,7 +41,7 @@ pub struct Patch {
     poly_0_voices: usize,
 
     midi_in_0: Box<dyn MidiInputNode>,
-    poly_0__voice_allocator_0: VoiceAllocator,
+    poly_0: Poly,
     poly_0__midi_events_to_frequency_parameter_0: Vec<MidiEventToFrequencyParameter>,
     poly_0__sine_osc_0: Vec<SineOsc>,
     poly_0__midi_events_to_gate_parameter_0: Vec<MidiEventToGateParameter>,
@@ -65,7 +65,7 @@ impl Patch {
 
             midi_in_0: factory.create_midi_in(),
 
-            poly_0__voice_allocator_0: VoiceAllocator::new(poly_0_voices),
+            poly_0: Poly::new(&env, poly_0_voices),
 
             poly_0__midi_events_to_frequency_parameter_0: (0..poly_0_voices)
                 .map(|_| MidiEventToFrequencyParameter::new(&env))
@@ -93,7 +93,7 @@ impl KahunaPatch for Patch {
         self.midi_in_0
             .process(&mut self.state.midi_in_0__midi_events);
 
-        self.poly_0__voice_allocator_0.process(
+        self.poly_0.process(
             &self.state.midi_in_0__midi_events,
             &mut self.state.poly_0__out,
         );

@@ -2,6 +2,7 @@
 
 pub mod converters;
 pub mod modules;
+pub mod regions;
 pub mod value_operators;
 
 /// DSP building blocks for writing units; not units themselves.

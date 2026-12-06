@@ -1,5 +1,5 @@
-use eyre::{Result, WrapErr};
-use serde::{Deserialize, Serialize};
+use eyre::{bail, Result, WrapErr};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::str::FromStr;
 
 /// Patch graph schema used by the compiler frontend.
@@ -16,10 +16,21 @@ pub struct PatchGraph {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Node {
     Interface { id: String, interface: String },
-    Poly { id: String, voices: usize },
+    /// A frame around `nodes` that runs them once per lane, e.g. once per voice. `region` names the
+    /// kind of region, which decides how the lanes come to be; `lanes` is how many there are.
+    /// Whatever comes into the region from outside reaches every lane, and what leaves it
+    /// passes through a `merge` in `nodes`.
+    Region {
+        id: String,
+        region: String,
+        lanes: usize,
+        #[serde(deserialize_with = "deserialize_nodes")]
+        nodes: Vec<Node>,
+    },
     Module { id: String, unit: String },
     Converter { id: String, unit: String },
     Operator { id: String, unit: String },
+    /// Combines the lanes of the region it is in; the one way out of a region.
     Merge { id: String, mode: String },
 }
 
@@ -27,12 +38,38 @@ impl Node {
     pub fn id(&self) -> &str {
         match self {
             Node::Interface { id, .. }
-            | Node::Poly { id, .. }
+            | Node::Region { id, .. }
             | Node::Module { id, .. }
             | Node::Converter { id, .. }
             | Node::Operator { id, .. }
             | Node::Merge { id, .. } => id,
         }
+    }
+}
+
+/// A node together with the id of the region whose `nodes` it is listed in.
+#[derive(Debug, Clone, Copy)]
+pub struct PlacedNode<'a> {
+    pub node: &'a Node,
+    pub region: Option<&'a str>,
+}
+
+impl PatchGraph {
+    /// Every node of the graph, regions and the nodes inside them (at any depth), each region
+    /// followed by its nodes, in the order they are written.
+    pub fn placed_nodes(&self) -> Vec<PlacedNode<'_>> {
+        fn collect<'a>(nodes: &'a [Node], region: Option<&'a str>, placed: &mut Vec<PlacedNode<'a>>) {
+            for node in nodes {
+                placed.push(PlacedNode { node, region });
+                if let Node::Region { id, nodes, .. } = node {
+                    collect(nodes, Some(id), placed);
+                }
+            }
+        }
+
+        let mut placed = Vec::new();
+        collect(&self.nodes, None, &mut placed);
+        placed
     }
 }
 
@@ -116,20 +153,42 @@ impl FromStr for PatchGraph {
         }
 
         let raw: RawPatchGraph = serde_json::from_str(s).wrap_err("failed to parse patch graph")?;
-        let nodes = raw
-            .nodes
-            .into_iter()
-            .enumerate()
-            .map(|(position, value)| {
-                let id = value.get("id").and_then(|id| id.as_str()).map(str::to_string);
-                serde_json::from_value::<Node>(value).wrap_err_with(|| match id {
-                    Some(id) => format!("failed to parse patch graph: node '{id}'"),
-                    None => format!("failed to parse patch graph: node at position {position} has no id"),
-                })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let nodes = parse_nodes(raw.nodes).wrap_err("failed to parse patch graph")?;
         Ok(PatchGraph { nodes, edges: raw.edges })
     }
+}
+
+/// The nodes of a region are parsed the same way as those of the graph, so a node at any depth is named in the error.
+fn deserialize_nodes<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Node>, D::Error> {
+    let values = Vec::<serde_json::Value>::deserialize(deserializer)?;
+    parse_nodes(values).map_err(|error| serde::de::Error::custom(format!("{error:#}")))
+}
+
+fn parse_nodes(values: Vec<serde_json::Value>) -> Result<Vec<Node>> {
+    values
+        .into_iter()
+        .enumerate()
+        .map(|(position, value)| {
+            let id = value.get("id").and_then(|id| id.as_str()).map(str::to_string);
+            let described = match &id {
+                Some(id) => format!("node '{id}'"),
+                None => format!("node at position {position} has no id"),
+            };
+            reject_replaced_kinds(&value).wrap_err_with(|| described.clone())?;
+            serde_json::from_value::<Node>(value).wrap_err(described)
+        })
+        .collect()
+}
+
+/// Patches written before regions have a `poly` node, with the nodes of its region next to it.
+fn reject_replaced_kinds(node: &serde_json::Value) -> Result<()> {
+    if node.get("kind").and_then(|kind| kind.as_str()) == Some("poly") {
+        bail!(
+            "the kind 'poly' is replaced by 'region': {{ \"kind\": \"region\", \"region\": \"poly\", \"lanes\": 8, \"nodes\": [..] }}, \
+             with the nodes between the poly node and its merge in \"nodes\""
+        );
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -173,6 +232,65 @@ mod tests {
         let error = json.parse::<PatchGraph>().unwrap_err();
 
         assert!(format!("{error:#}").contains("node at position 1 has no id"), "{error:#}");
+    }
+
+    const REGION_PATCH: &str = r#"
+{
+  "nodes": [
+    { "id": "midi_in_0", "kind": "interface", "interface": "midi_in" },
+    { "id": "poly_0", "kind": "region", "region": "kahuna-std/poly", "lanes": 8, "nodes": [
+      { "id": "sine_0", "kind": "module", "unit": "kahuna-std/sine" },
+      { "id": "merge_0", "kind": "merge", "mode": "sum" }
+    ] },
+    { "id": "audio_out_0", "kind": "interface", "interface": "audio_out" }
+  ],
+  "edges": []
+}
+"#;
+
+    #[test]
+    fn test_a_region_holds_its_nodes() {
+        let graph: PatchGraph = REGION_PATCH.parse().unwrap();
+
+        let Node::Region { region, lanes, nodes, .. } = &graph.nodes[1] else { panic!("not a region: {:?}", graph.nodes[1]) };
+        assert_eq!((region.as_str(), *lanes), ("kahuna-std/poly", 8));
+        assert_eq!(nodes.iter().map(Node::id).collect::<Vec<_>>(), ["sine_0", "merge_0"]);
+    }
+
+    #[test]
+    fn test_placed_nodes_follow_the_order_they_are_written_in() {
+        let graph: PatchGraph = REGION_PATCH.parse().unwrap();
+
+        let placed = graph.placed_nodes().iter().map(|placed| (placed.node.id().to_string(), placed.region.map(str::to_string))).collect::<Vec<_>>();
+
+        assert_eq!(
+            placed,
+            [
+                ("midi_in_0".to_string(), None),
+                ("poly_0".to_string(), None),
+                ("sine_0".to_string(), Some("poly_0".to_string())),
+                ("merge_0".to_string(), Some("poly_0".to_string())),
+                ("audio_out_0".to_string(), None),
+            ]
+        );
+    }
+
+    #[test]
+    fn test_a_broken_node_inside_a_region_is_named() {
+        let json = REGION_PATCH.replace("\"kind\": \"module\"", "\"kind\": \"reverb\"");
+
+        let message = format!("{:#}", json.parse::<PatchGraph>().unwrap_err());
+
+        assert!(message.contains("node 'poly_0'") && message.contains("node 'sine_0'") && message.contains("reverb"), "{message}");
+    }
+
+    #[test]
+    fn test_the_poly_kind_points_to_regions() {
+        let json = r#"{ "nodes": [ { "id": "poly_0", "kind": "poly", "voices": 8 } ] }"#;
+
+        let message = format!("{:#}", json.parse::<PatchGraph>().unwrap_err());
+
+        assert!(message.contains("node 'poly_0'") && message.contains("replaced by 'region'"), "{message}");
     }
 
     #[test]

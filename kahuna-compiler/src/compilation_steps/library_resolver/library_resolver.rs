@@ -261,6 +261,7 @@ fn unit_spec(unit: &UnitEntry, extern_name: &str, short_name: &str) -> Result<Un
   let call_style = match unit.kind {
     UnitKind::Module => CallStyle::Module,
     UnitKind::Converter => CallStyle::Converter,
+    UnitKind::Region => CallStyle::Region,
     UnitKind::ValueOperator => {
       ensure!(
         unit.type_parameters.is_empty(),
@@ -271,7 +272,7 @@ fn unit_spec(unit: &UnitEntry, extern_name: &str, short_name: &str) -> Result<Un
     }
   };
   let port_spec = |port: &PortEntry| match unit.kind {
-    UnitKind::Module | UnitKind::Converter => struct_unit_port_spec(port, &unit.rust_path, extern_name),
+    UnitKind::Module | UnitKind::Converter | UnitKind::Region => struct_unit_port_spec(port, &unit.rust_path, extern_name),
     UnitKind::ValueOperator => operator_port_spec(port, unit.fold),
   };
 
@@ -284,7 +285,7 @@ fn unit_spec(unit: &UnitEntry, extern_name: &str, short_name: &str) -> Result<Un
   })
 }
 
-/// Modules and converters. A port can carry any type the unit's library defines or uses; the unit macro
+/// Modules, converters and regions. A port can carry any type the unit's library defines or uses; the unit macro
 /// has checked that it may travel through a cable, and defines the alias this names it with.
 fn struct_unit_port_spec(port: &PortEntry, unit_rust_path: &str, extern_name: &str) -> Result<PortSpec> {
   let stream_type = port

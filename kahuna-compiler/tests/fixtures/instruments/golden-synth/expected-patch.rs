@@ -3,16 +3,13 @@
 #[allow(unused_imports)]
 use kahuna_core::{
     io_nodes::{AudioOutputNode, IoNodeFactory, MidiInputNode},
-    midi::{
-        polyphony::{poly_buffer::PolyBuffer, voice_allocator::VoiceAllocator},
-        MidiEvent,
-    },
-    patch::KahunaPatch, KahunaConverter, KahunaModule, Mix, ModuleEnv,
+    midi::{polyphony::poly_buffer::PolyBuffer, MidiEvent},
+    patch::KahunaPatch, KahunaConverter, KahunaModule, KahunaRegion, Mix, ModuleEnv,
 };
 #[allow(non_snake_case)]
 pub struct PatchState {
     midi_in_0__midi_events: Vec<MidiEvent>,
-    poly_0__out: Vec<Vec<MidiEvent>>,
+    poly_0__out: Vec<Vec<kahuna_std::regions::poly::PolyOutValue>>,
     poly_0__to_freq_0__out: Vec<
         kahuna_std::converters::midi_event_to_frequency_parameter::MidiEventToFrequencyParameterOutValue,
     >,
@@ -44,7 +41,7 @@ impl PatchState {
 pub struct Patch {
     poly_0_voices: usize,
     midi_in_0: Box<dyn MidiInputNode>,
-    poly_0__voice_allocator: VoiceAllocator,
+    poly_0: kahuna_std::regions::poly::Poly,
     poly_0__to_freq_0: Vec<
         kahuna_std::converters::midi_event_to_frequency_parameter::MidiEventToFrequencyParameter,
     >,
@@ -71,7 +68,10 @@ impl Patch {
         Self {
             poly_0_voices,
             midi_in_0: factory.create_midi_in(),
-            poly_0__voice_allocator: VoiceAllocator::new(poly_0_voices),
+            poly_0: <kahuna_std::regions::poly::Poly as KahunaRegion>::new(
+                &env,
+                poly_0_voices,
+            ),
             poly_0__to_freq_0: (0..poly_0_voices)
                 .map(|_| kahuna_std::converters::midi_event_to_frequency_parameter::MidiEventToFrequencyParameter::new(
                     &env,
@@ -96,7 +96,7 @@ impl Patch {
 impl KahunaPatch for Patch {
     fn process(&mut self, frames: usize) {
         self.midi_in_0.process(&mut self.state.midi_in_0__midi_events);
-        self.poly_0__voice_allocator
+        self.poly_0
             .process(&self.state.midi_in_0__midi_events, &mut self.state.poly_0__out);
         for voice in 0..self.poly_0_voices {
             self.poly_0__to_freq_0[voice]

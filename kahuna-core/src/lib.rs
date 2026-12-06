@@ -177,3 +177,19 @@ pub trait KahunaConverter: Sized {
     const PORTS: &'static [PortSpecification];
     fn new(env: &ModuleEnv) -> Self;
 }
+
+/// A frame around part of a patch that runs once per lane, e.g. once per voice. Its inputs come from
+/// outside and are read once per block; its outputs hold one value per lane. Its
+/// `process(inputs.., outputs..)` takes the values directly, like a converter's:
+/// - an event output is `&mut [Vec<T>]`,
+/// - a parameter output is `&mut [T]`,
+/// - a signal output is `&mut PolyBuffer<T>`,
+///
+/// each with one entry per lane.
+pub trait KahunaRegion: Sized {
+    /// See [`KahunaModule::ID`].
+    const ID: &'static str;
+    /// The inputs first, then the outputs.
+    const PORTS: &'static [PortSpecification];
+    fn new(env: &ModuleEnv, lanes: usize) -> Self;
+}

@@ -19,8 +19,12 @@ units are Rust code, declared with attribute macros, and patches are JSON.
 - **Value operator** — arithmetic on single values with no sense of time, e.g. multiply, add, clamp, crossfade.
   Written as a plain function; the compiler calls it once per sample, so it works on audio signals and
   parameters alike, depending on what is connected.
-- **Unit** — a module, a converter, or a value operator. Used where something applies to all of them without
-  distinguishing them.
+- **Region** — a frame around part of a patch that runs once per lane, e.g. once per voice (`poly` in `kahuna-std`).
+  It has inputs from outside and outputs with one value per lane; the nodes inside run per lane. A library defines
+  regions like modules.
+- **Merge** — the one way out of a region: it combines the lanes into one.
+- **Unit** — a module, a converter, a region, or a value operator. Used where something applies to all of them
+  without distinguishing them.
 - **Patch** — a graph that wires units together, using I/O nodes to connect to the outside world.
 - **Parameter definition** (planned) — one value exposed for host automation: name, type, range. Hand-maintained; the
   compiler can suggest a starting set from a patch's unconnected ports and the parameters a library manifest
@@ -159,7 +163,7 @@ The manifest only has a type as written in the unit, which may not be in scope i
 define an alias per port, `{Unit}{Port}Value` (`NoiseColorValue` for the port `color` of `Noise`), next to the unit.
 The generated patch names the buffer of a wire through the alias of the port that produces it. Types are compared by
 name: two different types with the same name are not caught by the compiler but by rustc, when it builds the generated
-crate. The interface nodes, `poly` and the value operators stay at `MidiEvent` and `f32`.
+crate. The interface nodes and the value operators stay at `MidiEvent` and `f32`.
 
 **A merge combines signals of any type that implements `Mix`.** `Mix` (in `kahuna-core`) adds two values and scales
 one by a factor; zero is the type's `Default`. It is implemented for `f32` and, element by element, for arrays of up to
@@ -167,6 +171,31 @@ one by a factor; zero is the type's `Default`. It is implemented for `f32` and, 
 like a mono sample. A `merge` node takes the type of the signal it merges, and its output has that type. The modes
 `sum` and `average` need nothing else. A type without `Mix` is not caught by the compiler but by rustc, when it builds
 the generated crate. Only signals are merged so far; parameters and events of several voices have no merge yet.
+
+**A region is a frame around nodes that run once per lane.** In `patch.json` a `region` node lists its `nodes`:
+`{ "id": "poly_0", "kind": "region", "region": "kahuna-std/poly", "lanes": 8, "nodes": [ .. ] }`. `region` is the
+unit of a region in a library, like `unit` of a module; `kahuna-std/poly` gives a MIDI instrument its voices with a
+voice allocator. `lanes` says how many lanes there are. The region node has the ports of its unit (`poly`:
+`midi_events` in, `out` once per lane). Every node
+listed in `nodes` runs once per lane, whether or not it has an input that differs between lanes. What comes into
+the region from outside, such as a cutoff from a knob, reaches every lane. The one way out is a `merge`, which is
+listed in `nodes` as well: it combines the lanes, runs once, and its output can be used outside. The edges stay one
+flat list, and node ids are unique across the whole patch. The compiler rejects a node outside a region that reads
+the lanes of one without a merge, a merge outside a region or fed from elsewhere, a node that reads the lanes of
+another region, an interface node inside a region, and for now a region inside a region. Earlier the region was
+derived from the nodes between a `poly` node and its `merge`; listing them makes the patch say what runs per lane,
+and a patch with the old `poly` node is rejected with a message that names the new form.
+
+**A region is a unit of a library.** It is declared like a converter with `#[kahuna_region(id = "...")]`: `#[input]`
+ports take what comes from outside, `#[output]` ports hold one value per lane. `init(env, lanes)` creates it, and
+`process(inputs.., outputs..)` runs once per block, outside the lanes, taking the input values directly like a
+converter does. An event output is `&mut [Vec<T>]`, a parameter output `&mut [T]` and a signal output
+`&mut PolyBuffer<T>`, each with one entry per lane. The inputs have no `default` and are not `Option`, since a region
+without its input has nothing to distribute. The core knows no kind of region: `poly` is in `kahuna-std` and does
+what the voice allocator in the core did before, and a library can ship others, such as a unison region that gives
+each lane its index. The manifest lists a region with the kind `region`, and the catalog resolves `region` of a
+region node the way it resolves `unit` of a module; naming a unit of another kind there is an error, as is naming a
+region as a module.
 
 **An enum is the simplest custom type.** A plain enum marked `#[kahuna_enum]` is the value type of parameter ports,
 e.g. `Parameter<Option<NoiseColor>>` on the `noise` unit. The macro adds `Debug`, `Clone`, `Copy`, `PartialEq`, `Eq`
@@ -225,7 +254,7 @@ Known limitation: the audio callback and the patch's I/O nodes share the output 
 | Crate                 | Role                                                                  |
 |------------------------|-----------------------------------------------------------------------|
 | `kahuna-core`         | Module, port, and patch abstractions                                  |
-| `kahuna-unit`         | `#[kahuna_module]`, `#[kahuna_converter]`, `#[kahuna_value_operator]` macros |
+| `kahuna-unit`         | `#[kahuna_module]`, `#[kahuna_converter]`, `#[kahuna_region]`, `#[kahuna_value_operator]` macros |
 | `kahuna-unit-syntax`  | Parser for unit declarations, shared by the macro and the compiler    |
 | `kahuna-std`          | Ready-made units, importable like any other library                   |
 | `kahuna-compiler`     | CLI and library: instrument compiler, front end for Kahuna source              |

@@ -1,4 +1,4 @@
-//! Parses unit declarations from Rust syntax: `#[kahuna_module]` and `#[kahuna_converter]` structs,
+//! Parses unit declarations from Rust syntax: `#[kahuna_module]`, `#[kahuna_converter]` and `#[kahuna_region]` structs,
 //! `#[kahuna_value_operator]` functions, and the `#[kahuna_enum]` enums that parameter ports can carry.
 //!
 //! Shared by the `kahuna-unit` macros, which generate code from it, and the compiler's
@@ -45,8 +45,10 @@ pub fn parse_unit<'a>(kind: UnitKind, input: &'a DeriveInput, attributes: &UnitA
         }
     }
 
-    if kind == UnitKind::Converter {
-        validate_converter_ports(input, &ports)?;
+    match kind {
+        UnitKind::Converter => validate_converter_ports(input, &ports)?,
+        UnitKind::Region => validate_region_ports(&ports)?,
+        _ => {}
     }
 
     let id = unit_id(attributes, &input.ident)?;
@@ -68,6 +70,18 @@ fn validate_converter_ports(input: &DeriveInput, ports: &[PortConfiguration]) ->
         return Err(syn::Error::new_spanned(
             &port.identifier,
             "converter inputs cannot have a `default` or be an `Option`",
+        ));
+    }
+    Ok(())
+}
+
+/// A region's inputs are read once per block, like a converter's input: a region without its input has nothing to
+/// distribute, so an input cannot have a `default` or be an `Option`.
+fn validate_region_ports(ports: &[PortConfiguration]) -> syn::Result<()> {
+    if let Some(port) = ports.iter().find(|port| port.default_value.is_some() || port.optional) {
+        return Err(syn::Error::new_spanned(
+            &port.identifier,
+            "region inputs cannot have a `default` or be an `Option`",
         ));
     }
     Ok(())
@@ -372,6 +386,23 @@ mod tests {
         ] {
             let input = parse_struct(invalid);
             assert!(parse_unit(UnitKind::Converter, &input, &UnitAttributes::default()).is_err(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn region_has_inputs_and_outputs_without_defaults() {
+        let valid = parse_struct("struct Poly { lanes: Vec<u8>, #[input] midi_events: Midi, #[input] spread: Parameter<f32>, #[output] out: Midi }");
+        let region = parse_unit(UnitKind::Region, &valid, &UnitAttributes::default()).unwrap();
+        assert_eq!(region.id, "poly");
+        assert_eq!(region.state_fields.len(), 1);
+        assert_eq!(region.ports(Direction::Input).count(), 2);
+
+        for invalid in [
+            "struct Poly { #[input(default = 1.0)] a: Parameter<f32>, #[output] out: Midi }",
+            "struct Poly { #[input] a: Parameter<Option<f32>>, #[output] out: Midi }",
+        ] {
+            let input = parse_struct(invalid);
+            assert!(parse_unit(UnitKind::Region, &input, &UnitAttributes::default()).is_err(), "{invalid}");
         }
     }
 

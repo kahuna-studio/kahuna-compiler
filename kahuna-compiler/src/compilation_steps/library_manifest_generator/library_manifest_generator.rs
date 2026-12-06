@@ -1,7 +1,7 @@
 //! Builds a unit library's manifest by reading its source with `syn`. Nothing is compiled.
 //!
 //! Starting at the library root, the scanner follows `mod` declarations the same way rustc
-//! does and collects every struct marked `#[kahuna_module]` or `#[kahuna_converter]`, every
+//! does and collects every struct marked `#[kahuna_module]`, `#[kahuna_converter]` or `#[kahuna_region]`, every
 //! function marked `#[kahuna_value_operator]`, and every enum marked `#[kahuna_enum]`.
 
 use std::fs;
@@ -158,6 +158,7 @@ fn read_unit(
     kind: match kind {
       DeclaredKind::Module => UnitKind::Module,
       DeclaredKind::Converter => UnitKind::Converter,
+      DeclaredKind::Region => UnitKind::Region,
       DeclaredKind::ValueOperator => unreachable!("value operators are functions, see read_value_operator"),
     },
     rust_path,

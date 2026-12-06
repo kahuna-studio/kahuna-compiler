@@ -26,7 +26,7 @@ What works today:
 - **Validation.** The patch is checked against the unit catalog. An unknown unit is reported with the node and the
   unit it names; nothing is generated from a patch that does not pass.
 - **Kahuna libraries.** Units are plain Rust, declared with the attribute macros `#[kahuna_module]`,
-  `#[kahuna_converter]` and `#[kahuna_value_operator]`. A library publishes a `kahuna-library.json` manifest with the
+  `#[kahuna_converter]`, `#[kahuna_region]` and `#[kahuna_value_operator]`. A library publishes a `kahuna-library.json` manifest with the
   ports of its units. The compiler generates that manifest from the library's source, using the same parser as the
   macros, so both agree on what a unit looks like.
 - **Standard library.** `kahuna-std` has sine, saw, square and triangle oscillators, a noise source, a filter, a band pass,

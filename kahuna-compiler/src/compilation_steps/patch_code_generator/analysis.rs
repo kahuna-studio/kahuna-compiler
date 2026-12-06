@@ -1,7 +1,7 @@
 use eyre::{bail, ensure, eyre, Result, WrapErr};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use crate::compilation_steps::patch_code_generator::catalog::{Arity, CallStyle, PortSpec, UnitCatalog, UnitSpec, ValueKind, ValueType};
-use crate::compilation_steps::patch_file_parser::patch_graph::{Edge, Node, PatchGraph};
+use crate::compilation_steps::patch_file_parser::patch_graph::{Edge, Node, PatchGraph, PlacedNode};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Domain {
@@ -19,7 +19,8 @@ pub enum MergeMode {
 pub enum Behavior {
   MidiIn,
   AudioOut,
-  VoiceAllocator { poly_id: String, voices: usize },
+  /// A region of the library, e.g. `kahuna-std/poly`: runs once and gives each lane its own values.
+  Region { spec: UnitSpec, lanes: usize },
   Unit { spec: UnitSpec },
   Merge { mode: MergeMode },
 }
@@ -72,9 +73,9 @@ impl AnalyzedPatch {
     self.nodes
       .iter()
       .filter_map(|node| match &node.behavior {
-        Behavior::VoiceAllocator { poly_id, voices } => Some(PolyRegion {
-          id: poly_id.clone(),
-          voices: *voices,
+        Behavior::Region { lanes, .. } => Some(PolyRegion {
+          id: node.id.clone(),
+          voices: *lanes,
         }),
         _ => None,
       })
@@ -83,14 +84,15 @@ impl AnalyzedPatch {
 }
 
 pub fn analyze(graph: &PatchGraph, catalog: &dyn UnitCatalog) -> Result<AnalyzedPatch> {
-  validate_node_ids(graph)?;
-  validate_edge_endpoints(graph)?;
+  let placed = graph.placed_nodes();
+  validate_node_ids(&placed)?;
+  validate_edge_endpoints(graph, &placed)?;
 
-  let nodes = topological_order(graph)?
+  let nodes = topological_order(placed, graph)?
     .into_iter()
-    .try_fold(Vec::new(), |mut analyzed, node| {
-      let analyzed_node = analyze_node(node, graph, catalog, &analyzed)
-        .wrap_err_with(|| format!("while analyzing node '{}'", node.id()))?;
+    .try_fold(Vec::new(), |mut analyzed, placed| {
+      let analyzed_node = analyze_node(&placed, graph, catalog, &analyzed)
+        .wrap_err_with(|| format!("while analyzing node '{}'", placed.node.id()))?;
       analyzed.push(analyzed_node);
       Ok::<_, eyre::Report>(analyzed)
     })?;
@@ -99,11 +101,12 @@ pub fn analyze(graph: &PatchGraph, catalog: &dyn UnitCatalog) -> Result<Analyzed
 }
 
 fn analyze_node(
-  node: &Node,
+  placed: &PlacedNode,
   graph: &PatchGraph,
   catalog: &dyn UnitCatalog,
   analyzed: &[AnalyzedNode],
 ) -> Result<AnalyzedNode> {
+  let node = placed.node;
   let wired = graph
     .edges
     .iter()
@@ -115,7 +118,7 @@ fn analyze_node(
     .map(|(_, source)| source.clone())
     .collect::<Vec<_>>();
 
-  let (run_domain, output_domain) = derive_domains(node, &sources)?;
+  let (run_domain, output_domain) = derive_domains(placed, &sources)?;
   let behavior = behavior_of(node, catalog)?;
   let (input_ports, output_ports) = port_specs(&behavior, &sources);
 
@@ -147,12 +150,18 @@ fn behavior_of(node: &Node, catalog: &dyn UnitCatalog) -> Result<Behavior> {
       "audio_out" => Ok(Behavior::AudioOut),
       other => bail!("interface '{other}' is not supported yet"),
     },
-    Node::Poly { id, voices } => {
-      ensure!(*voices > 0, "poly node '{id}' needs at least one voice");
-      Ok(Behavior::VoiceAllocator {
-        poly_id: id.clone(),
-        voices: *voices,
-      })
+    Node::Region { id, region, lanes, .. } => {
+      let spec = catalog
+        .find(region)
+        .cloned()
+        .ok_or_else(|| eyre!("region '{id}' uses unknown unit '{region}'"))?;
+      ensure!(
+        matches!(spec.call_style, CallStyle::Region),
+        "region '{id}' uses the unit '{region}', which is a {} and not a region",
+        unit_kind_name(&spec.call_style)
+      );
+      ensure!(*lanes > 0, "region '{id}' needs at least one lane");
+      Ok(Behavior::Region { spec, lanes: *lanes })
     }
     Node::Module { id, unit } | Node::Converter { id, unit } | Node::Operator { id, unit } => {
       let spec = catalog
@@ -184,6 +193,7 @@ fn unit_kind_name(call_style: &CallStyle) -> &'static str {
   match call_style {
     CallStyle::Module => "module",
     CallStyle::Converter => "converter",
+    CallStyle::Region => "region",
     CallStyle::ValueOperator { .. } => "operator",
   }
 }
@@ -197,11 +207,7 @@ fn port_specs(behavior: &Behavior, sources: &[BufferRef]) -> (Vec<PortSpec>, Vec
       vec![PortSpec::required("midi_events", ValueKind::Events, ValueType::midi_event())],
     ),
     Behavior::AudioOut => (vec![PortSpec::required("in", ValueKind::Signal, ValueType::f32())], vec![]),
-    Behavior::VoiceAllocator { .. } => (
-      vec![PortSpec::required("midi_events", ValueKind::Events, ValueType::midi_event())],
-      vec![PortSpec::required("out", ValueKind::Events, ValueType::midi_event())],
-    ),
-    Behavior::Unit { spec } => (spec.inputs.clone(), spec.outputs.clone()),
+    Behavior::Region { spec, .. } | Behavior::Unit { spec } => (spec.inputs.clone(), spec.outputs.clone()),
     Behavior::Merge { .. } => {
       let merged = sources.first().map_or_else(ValueType::f32, |source| source.value_type.clone());
       (
@@ -214,46 +220,51 @@ fn port_specs(behavior: &Behavior, sources: &[BufferRef]) -> (Vec<PortSpec>, Vec
 
 /// Returns `(run_domain, output_domain)`.
 ///
-/// A poly region starts at a `Poly` node and extends forward through every node
-/// that consumes voice data, until a `Merge` node collapses it back to mono.
-fn derive_domains(node: &Node, sources: &[BufferRef]) -> Result<(Domain, Domain)> {
-  let poly_ids = distinct_poly_ids(sources);
+/// What runs per lane is what a region lists in its `nodes`. The region itself and everything
+/// outside runs once, and a `merge` is the only node that leaves the lanes: it runs once, and
+/// its output can be used outside. Anything coming into a region from outside reaches every lane.
+fn derive_domains(placed: &PlacedNode, sources: &[BufferRef]) -> Result<(Domain, Domain)> {
+  let id = placed.node.id();
+  let regions_read = distinct_poly_ids(sources);
 
-  match node {
-    Node::Poly { id, .. } if poly_ids.is_empty() => Ok((
-      Domain::Mono,
-      Domain::Poly {
-        poly_id: id.clone(),
-      },
-    )),
-    Node::Poly { id, .. } => bail!("poly node '{id}' cannot be nested in a poly region"),
-    Node::Merge { id, .. } => {
-      let all_sources_are_poly = sources
-        .iter()
-        .all(|source| matches!(source.domain, Domain::Poly { .. }));
+  match (placed.node, placed.region) {
+    (Node::Interface { .. }, Some(region)) => bail!("interface '{id}' cannot be inside region '{region}'"),
+    (Node::Region { .. }, Some(outer)) => bail!("region '{id}' cannot be nested in region '{outer}' yet"),
+    (Node::Merge { .. }, None) => {
+      bail!("merge node '{id}' is outside of any region: put it into the nodes of the region it combines")
+    }
+    (Node::Region { id, .. }, None) => {
+      ensure_mono_sources(id, &regions_read)?;
+      Ok((Domain::Mono, Domain::Poly { poly_id: id.clone() }))
+    }
+    (Node::Merge { .. }, Some(region)) => {
+      let all_sources_are_lanes_of_the_region =
+        sources.iter().all(|source| source.domain == Domain::Poly { poly_id: region.to_string() });
       ensure!(
-                poly_ids.len() == 1 && all_sources_are_poly,
-                "merge node '{id}' needs input from exactly one poly region"
-            );
+        !sources.is_empty() && all_sources_are_lanes_of_the_region,
+        "merge node '{id}' needs input from the region '{region}' it is in"
+      );
       Ok((Domain::Mono, Domain::Mono))
     }
-    Node::Interface { id, .. } => {
-      ensure!(
-                poly_ids.is_empty(),
-                "interface '{id}' is fed by a poly region, route it through a merge node"
-            );
+    (_, None) => {
+      ensure_mono_sources(id, &regions_read)?;
       Ok((Domain::Mono, Domain::Mono))
     }
-    Node::Module { id, .. } | Node::Converter { id, .. } | Node::Operator { id, .. } => match poly_ids.as_slice() {
-      [] => Ok((Domain::Mono, Domain::Mono)),
-      [poly_id] => {
-        let domain = Domain::Poly {
-          poly_id: poly_id.to_string(),
-        };
-        Ok((domain.clone(), domain))
+    (_, Some(region)) => {
+      if let Some(other) = regions_read.iter().find(|read| **read != region) {
+        bail!("node '{id}' in region '{region}' reads the voices of region '{other}'");
       }
-      _ => bail!("node '{id}' mixes voices of several poly regions"),
-    },
+      let domain = Domain::Poly { poly_id: region.to_string() };
+      Ok((domain.clone(), domain))
+    }
+  }
+}
+
+/// A node outside every region can only use what a merge has combined.
+fn ensure_mono_sources(id: &str, regions_read: &[&str]) -> Result<()> {
+  match regions_read.first() {
+    Some(region) => bail!("node '{id}' is fed by the voices of region '{region}', route it through a merge node of that region"),
+    None => Ok(()),
   }
 }
 
@@ -434,14 +445,14 @@ fn is_valid_node_id(id: &str) -> bool {
     && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
-fn validate_node_ids(graph: &PatchGraph) -> Result<()> {
+fn validate_node_ids(placed: &[PlacedNode]) -> Result<()> {
   let mut seen = HashSet::new();
-  if let Some(duplicate) = graph.nodes.iter().map(Node::id).find(|id| !seen.insert(*id)) {
+  if let Some(duplicate) = placed.iter().map(|placed| placed.node.id()).find(|id| !seen.insert(*id)) {
     bail!("duplicate node id '{duplicate}'");
   }
 
   let mut rust_names: HashMap<String, &str> = HashMap::new();
-  for id in graph.nodes.iter().map(Node::id) {
+  for id in placed.iter().map(|placed| placed.node.id()) {
     ensure!(
       is_valid_node_id(id),
       "node id '{id}' is not valid: start with a letter or '_', then use letters, digits, '_' and '-'"
@@ -453,8 +464,8 @@ fn validate_node_ids(graph: &PatchGraph) -> Result<()> {
   Ok(())
 }
 
-fn validate_edge_endpoints(graph: &PatchGraph) -> Result<()> {
-  let known_ids = graph.nodes.iter().map(Node::id).collect::<HashSet<_>>();
+fn validate_edge_endpoints(graph: &PatchGraph, placed: &[PlacedNode]) -> Result<()> {
+  let known_ids = placed.iter().map(|placed| placed.node.id()).collect::<HashSet<_>>();
   let unknown = graph
     .edges
     .iter()
@@ -468,16 +479,16 @@ fn validate_edge_endpoints(graph: &PatchGraph) -> Result<()> {
 }
 
 /// Kahn-style ordering that keeps the declaration order among independent nodes.
-fn topological_order(graph: &PatchGraph) -> Result<Vec<&Node>> {
-  let mut pending = graph.nodes.iter().collect::<Vec<_>>();
-  let mut ordered = Vec::with_capacity(pending.len());
+fn topological_order<'a>(placed: Vec<PlacedNode<'a>>, graph: &PatchGraph) -> Result<Vec<PlacedNode<'a>>> {
+  let mut pending = placed;
+  let mut ordered: Vec<PlacedNode<'a>> = Vec::with_capacity(pending.len());
 
   while !pending.is_empty() {
     let ready_position = pending
       .iter()
-      .position(|candidate| all_sources_ordered(candidate, graph, &ordered))
+      .position(|candidate| all_sources_ordered(candidate.node, graph, &ordered))
       .ok_or_else(|| {
-        let stuck = pending.iter().map(|node| node.id()).collect::<Vec<_>>();
+        let stuck = pending.iter().map(|placed| placed.node.id()).collect::<Vec<_>>();
         eyre!("patch graph contains a cycle among: {}", stuck.join(", "))
       })?;
     ordered.push(pending.remove(ready_position));
@@ -486,10 +497,10 @@ fn topological_order(graph: &PatchGraph) -> Result<Vec<&Node>> {
   Ok(ordered)
 }
 
-fn all_sources_ordered(candidate: &Node, graph: &PatchGraph, ordered: &[&Node]) -> bool {
+fn all_sources_ordered(candidate: &Node, graph: &PatchGraph, ordered: &[PlacedNode]) -> bool {
   graph
     .edges
     .iter()
     .filter(|edge| edge.to.node == candidate.id())
-    .all(|edge| ordered.iter().any(|done| done.id() == edge.from.node))
+    .all(|edge| ordered.iter().any(|done| done.node.id() == edge.from.node))
 }

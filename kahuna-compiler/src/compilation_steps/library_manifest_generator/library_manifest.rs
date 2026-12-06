@@ -52,6 +52,7 @@ fn is_false(value: &bool) -> bool {
 pub enum UnitKind {
   Module,
   Converter,
+  Region,
   ValueOperator,
 }
 

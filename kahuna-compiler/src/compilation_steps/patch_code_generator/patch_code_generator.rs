@@ -31,12 +31,9 @@ fn emit_imports() -> TokenStream {
         #[allow(unused_imports)]
         use kahuna_core::{
             io_nodes::{AudioOutputNode, IoNodeFactory, MidiInputNode},
-            midi::{
-                polyphony::{poly_buffer::PolyBuffer, voice_allocator::VoiceAllocator},
-                MidiEvent,
-            },
+            midi::{polyphony::poly_buffer::PolyBuffer, MidiEvent},
             patch::KahunaPatch,
-            KahunaConverter, KahunaModule, Mix, ModuleEnv,
+            KahunaConverter, KahunaModule, KahunaRegion, Mix, ModuleEnv,
         };
     }
 }
@@ -201,10 +198,7 @@ fn instance_code(node: &AnalyzedNode) -> Result<Option<InstanceCode>> {
       quote!(Box<dyn AudioOutputNode>),
       quote!(factory.create_audio_out()),
     )),
-    Behavior::VoiceAllocator { poly_id, .. } => {
-      let voices = voices_ident(poly_id);
-      Some((quote!(VoiceAllocator), quote!(VoiceAllocator::new(#voices))))
-    }
+    Behavior::Region { spec, .. } => Some(region_instance(&node.id, spec)?),
     // value operators are plain functions without an instance
     Behavior::Unit { spec } if matches!(spec.call_style, CallStyle::ValueOperator { .. }) => None,
     Behavior::Unit { spec } => Some(unit_instance(spec, &node.run_domain)?),
@@ -216,6 +210,14 @@ fn instance_code(node: &AnalyzedNode) -> Result<Option<InstanceCode>> {
     field_type,
     initializer,
   }))
+}
+
+/// A region is created with its number of lanes.
+fn region_instance(id: &str, spec: &UnitSpec) -> Result<(TokenStream, TokenStream)> {
+  let unit_type = parse_path(&spec.type_path)?;
+  let lanes = voices_ident(id);
+
+  Ok((quote!(#unit_type), quote!(<#unit_type as KahunaRegion>::new(&env, #lanes))))
 }
 
 fn unit_instance(spec: &UnitSpec, domain: &Domain) -> Result<(TokenStream, TokenStream)> {
@@ -300,11 +302,7 @@ fn emit_node_call(node: &AnalyzedNode) -> Result<TokenStream> {
       let events = whole_buffer_mut(only_output(node)?);
       Ok(quote!(#instance.process(#events);))
     }
-    Behavior::VoiceAllocator { .. } => {
-      let events_in = read_expression(&only_connection(node)?.source, &node.run_domain);
-      let voice_events_out = whole_buffer_mut(only_output(node)?);
-      Ok(quote!(#instance.process(#events_in, #voice_events_out);))
-    }
+    Behavior::Region { .. } => emit_region_call(node),
     Behavior::AudioOut => {
       let samples = read_expression(&only_connection(node)?.source, &node.run_domain);
       Ok(quote!(#instance.process(#samples, #samples);))
@@ -349,6 +347,7 @@ fn emit_merge(node: &AnalyzedNode, mode: MergeMode) -> Result<TokenStream> {
 fn emit_unit_call(node: &AnalyzedNode, spec: &UnitSpec) -> Result<TokenStream> {
   let arguments = match &spec.call_style {
     CallStyle::Converter => converter_arguments(node)?,
+    CallStyle::Region => bail!("node '{}' is a unit of a region and cannot be called like a unit of a lane", node.id),
     CallStyle::Module => module_arguments(node, &spec.type_path)?,
     CallStyle::ValueOperator { fold } => return emit_value_operator(node, spec, *fold),
   };
@@ -427,6 +426,25 @@ fn operator_output_place(output: &BufferRef) -> TokenStream {
     Domain::Mono => quote!(self.state.#field),
     Domain::Poly { .. } => quote!(self.state.#field[voice]),
   }
+}
+
+/// The inputs are read once, like those of any node outside the lanes; every output holds all lanes.
+fn emit_region_call(node: &AnalyzedNode) -> Result<TokenStream> {
+  let instance = instance_expression(node);
+  let inputs = node
+    .inputs
+    .iter()
+    .map(|input| {
+      let connection = input
+        .connections
+        .first()
+        .ok_or_else(|| eyre!("input '{}.{}' is not connected", node.id, input.port.name))?;
+      Ok(read_expression(&connection.source, &node.run_domain))
+    })
+    .collect::<Result<Vec<_>>>()?;
+  let lane_outputs = node.outputs.iter().map(whole_buffer_mut);
+
+  Ok(quote!(#instance.process(#(#inputs,)* #(#lane_outputs),*);))
 }
 
 fn converter_arguments(node: &AnalyzedNode) -> Result<TokenStream> {
@@ -529,7 +547,6 @@ fn buffer_field(buffer: &BufferRef) -> Ident {
 
 fn instance_ident(node: &AnalyzedNode) -> Ident {
   let name = match (&node.behavior, &node.run_domain) {
-    (Behavior::VoiceAllocator { poly_id, .. }, _) => format!("{}__voice_allocator", rust_name(poly_id)),
     (_, Domain::Poly { poly_id }) => format!("{}__{}", rust_name(poly_id), rust_name(&node.id)),
     _ => rust_name(&node.id),
   };
@@ -578,13 +595,14 @@ mod tests {
 {
   "nodes": [
     { "id": "midi_in_0", "kind": "interface", "interface": "midi_in" },
-    { "id": "poly_0", "kind": "poly", "voices": 8 },
-    { "id": "freq_conv_0", "kind": "converter", "unit": "kahuna-std/to-freq" },
-    { "id": "sine_osc_0", "kind": "module", "unit": "kahuna-std/sine" },
-    { "id": "gate_conv_0", "kind": "converter", "unit": "kahuna-std/to-gate" },
-    { "id": "adsr_0", "kind": "module", "unit": "kahuna-std/adsr" },
-    { "id": "mult_0", "kind": "operator", "unit": "kahuna-std/multiply" },
-    { "id": "merge_0", "kind": "merge", "mode": "average" },
+    { "id": "poly_0", "kind": "region", "region": "kahuna-std/poly", "lanes": 8, "nodes": [
+      { "id": "freq_conv_0", "kind": "converter", "unit": "kahuna-std/to-freq" },
+      { "id": "sine_osc_0", "kind": "module", "unit": "kahuna-std/sine" },
+      { "id": "gate_conv_0", "kind": "converter", "unit": "kahuna-std/to-gate" },
+      { "id": "adsr_0", "kind": "module", "unit": "kahuna-std/adsr" },
+      { "id": "mult_0", "kind": "operator", "unit": "kahuna-std/multiply" },
+      { "id": "merge_0", "kind": "merge", "mode": "average" }
+    ] },
     { "id": "audio_out_0", "kind": "interface", "interface": "audio_out" }
   ],
   "edges": [
@@ -696,11 +714,12 @@ mod tests {
 {
   "nodes": [
     { "id": "midi_in_0", "kind": "interface", "interface": "midi_in" },
-    { "id": "poly_0", "kind": "poly", "voices": 4 },
-    { "id": "freq_conv_0", "kind": "converter", "unit": "kahuna-std/to-freq" },
-    { "id": "octave_0", "kind": "operator", "unit": "kahuna-std/scale-offset" },
-    { "id": "sine_osc_0", "kind": "module", "unit": "kahuna-std/sine" },
-    { "id": "merge_0", "kind": "merge", "mode": "sum" },
+    { "id": "poly_0", "kind": "region", "region": "kahuna-std/poly", "lanes": 4, "nodes": [
+      { "id": "freq_conv_0", "kind": "converter", "unit": "kahuna-std/to-freq" },
+      { "id": "octave_0", "kind": "operator", "unit": "kahuna-std/scale-offset" },
+      { "id": "sine_osc_0", "kind": "module", "unit": "kahuna-std/sine" },
+      { "id": "merge_0", "kind": "merge", "mode": "sum" }
+    ] },
     { "id": "audio_out_0", "kind": "interface", "interface": "audio_out" }
   ],
   "edges": [
@@ -824,6 +843,24 @@ mod tests {
           CallStyle::Module,
           vec![port("color", ValueKind::Parameter, lib_type("Color", "VoiceColorValue"), Arity::Optional)],
           vec![port("out", ValueKind::Signal, f32(), required)],
+        ),
+      ),
+      (
+        "lib/poly".to_string(),
+        unit(
+          "lib::Poly",
+          CallStyle::Region,
+          vec![port("midi_events", ValueKind::Events, ValueType::midi_event(), required)],
+          vec![port("out", ValueKind::Events, ValueType::midi_event(), required)],
+        ),
+      ),
+      (
+        "lib/spread".to_string(),
+        unit(
+          "lib::Spread",
+          CallStyle::Region,
+          vec![port("width", ValueKind::Parameter, f32(), required)],
+          vec![port("position", ValueKind::Parameter, f32(), required), port("tone", ValueKind::Signal, f32(), required)],
         ),
       ),
       (
@@ -1051,10 +1088,11 @@ mod tests {
 {
   "nodes": [
     { "id": "midi_in_0", "kind": "interface", "interface": "midi_in" },
-    { "id": "poly_0", "kind": "poly", "voices": 4 },
-    { "id": "midi_color_0", "kind": "converter", "unit": "lib/midi-color" },
-    { "id": "voice_0", "kind": "module", "unit": "lib/voice" },
-    { "id": "merge_0", "kind": "merge", "mode": "sum" },
+    { "id": "poly_0", "kind": "region", "region": "lib/poly", "lanes": 4, "nodes": [
+      { "id": "midi_color_0", "kind": "converter", "unit": "lib/midi-color" },
+      { "id": "voice_0", "kind": "module", "unit": "lib/voice" },
+      { "id": "merge_0", "kind": "merge", "mode": "sum" }
+    ] },
     { "id": "audio_out_0", "kind": "interface", "interface": "audio_out" }
   ],
   "edges": [
@@ -1078,9 +1116,10 @@ mod tests {
 {
   "nodes": [
     { "id": "midi_in_0", "kind": "interface", "interface": "midi_in" },
-    { "id": "poly_0", "kind": "poly", "voices": 4 },
-    { "id": "midi_frames_0", "kind": "module", "unit": "lib/midi-frames" },
-    { "id": "merge_0", "kind": "merge", "mode": "sum" },
+    { "id": "poly_0", "kind": "region", "region": "lib/poly", "lanes": 4, "nodes": [
+      { "id": "midi_frames_0", "kind": "module", "unit": "lib/midi-frames" },
+      { "id": "merge_0", "kind": "merge", "mode": "sum" }
+    ] },
     { "id": "to_mono_0", "kind": "module", "unit": "lib/to-mono" },
     { "id": "audio_out_0", "kind": "interface", "interface": "audio_out" }
   ],
@@ -1112,9 +1151,10 @@ mod tests {
 {
   "nodes": [
     { "id": "midi_in_0", "kind": "interface", "interface": "midi_in" },
-    { "id": "poly_0", "kind": "poly", "voices": 4 },
-    { "id": "midi_frames_0", "kind": "module", "unit": "lib/midi-frames" },
-    { "id": "merge_0", "kind": "merge", "mode": "sum" },
+    { "id": "poly_0", "kind": "region", "region": "lib/poly", "lanes": 4, "nodes": [
+      { "id": "midi_frames_0", "kind": "module", "unit": "lib/midi-frames" },
+      { "id": "merge_0", "kind": "merge", "mode": "sum" }
+    ] },
     { "id": "audio_out_0", "kind": "interface", "interface": "audio_out" }
   ],
   "edges": [
@@ -1140,9 +1180,10 @@ mod tests {
 {
   "nodes": [
     { "id": "midi_in_0", "kind": "interface", "interface": "midi_in" },
-    { "id": "poly_0", "kind": "poly", "voices": 4 },
-    { "id": "midi_color_0", "kind": "converter", "unit": "lib/midi-color" },
-    { "id": "merge_0", "kind": "merge", "mode": "sum" },
+    { "id": "poly_0", "kind": "region", "region": "lib/poly", "lanes": 4, "nodes": [
+      { "id": "midi_color_0", "kind": "converter", "unit": "lib/midi-color" },
+      { "id": "merge_0", "kind": "merge", "mode": "sum" }
+    ] },
     { "id": "audio_out_0", "kind": "interface", "interface": "audio_out" }
   ],
   "edges": [
@@ -1160,5 +1201,228 @@ mod tests {
       format!("{error:#}").contains("expected Signal of Color, but 'midi_color_0.out' provides Parameter of Color"),
       "{error:#}"
     );
+  }
+
+  /// A knob outside the region feeds a converter inside it, which only has this one input.
+  #[test]
+  fn what_comes_into_a_region_from_outside_reaches_every_lane() {
+    let json = r#"
+{
+  "nodes": [
+    { "id": "midi_in_0", "kind": "interface", "interface": "midi_in" },
+    { "id": "knob_0", "kind": "module", "unit": "lib/knob" },
+    { "id": "poly_0", "kind": "region", "region": "lib/poly", "lanes": 4, "nodes": [
+      { "id": "convert_0", "kind": "converter", "unit": "lib/to-color" },
+      { "id": "voice_0", "kind": "module", "unit": "lib/voice" },
+      { "id": "merge_0", "kind": "merge", "mode": "sum" }
+    ] },
+    { "id": "audio_out_0", "kind": "interface", "interface": "audio_out" }
+  ],
+  "edges": [
+    { "from": "midi_in_0.midi_events", "to": "poly_0.midi_events" },
+    { "from": "knob_0.value", "to": "convert_0.input" },
+    { "from": "convert_0.out", "to": "voice_0.color" },
+    { "from": "voice_0.out", "to": "merge_0.in" },
+    { "from": "merge_0.out", "to": "audio_out_0.in" }
+  ]
+}
+"#;
+
+    let source = generate(json).unwrap();
+
+    assert!(contains_code(&source, "poly_0__convert_0: Vec<lib::ToColor>"), "{source}");
+    assert!(
+      contains_code(&source, "self.poly_0__convert_0[voice].process(self.state.knob_0__value, &mut self.state.poly_0__convert_0__out[voice])"),
+      "{source}"
+    );
+  }
+
+  fn region_error(json: &str) -> String {
+    format!("{:#}", generate(json).unwrap_err())
+  }
+
+  #[test]
+  fn rejects_a_region_nested_in_another_region() {
+    let json = r#"
+{
+  "nodes": [
+    { "id": "midi_in_0", "kind": "interface", "interface": "midi_in" },
+    { "id": "outer_0", "kind": "region", "region": "lib/poly", "lanes": 2, "nodes": [
+      { "id": "inner_0", "kind": "region", "region": "lib/poly", "lanes": 2, "nodes": [] }
+    ] }
+  ],
+  "edges": [
+    { "from": "midi_in_0.midi_events", "to": "outer_0.midi_events" }
+  ]
+}
+"#;
+
+    assert!(region_error(json).contains("region 'inner_0' cannot be nested in region 'outer_0' yet"));
+  }
+
+  #[test]
+  fn rejects_a_merge_outside_of_any_region() {
+    let json = r#"
+{
+  "nodes": [
+    { "id": "merge_0", "kind": "merge", "mode": "sum" }
+  ]
+}
+"#;
+
+    assert!(region_error(json).contains("merge node 'merge_0' is outside of any region"));
+  }
+
+  #[test]
+  fn rejects_an_interface_inside_a_region() {
+    let json = r#"
+{
+  "nodes": [
+    { "id": "midi_in_0", "kind": "interface", "interface": "midi_in" },
+    { "id": "poly_0", "kind": "region", "region": "lib/poly", "lanes": 2, "nodes": [
+      { "id": "audio_out_0", "kind": "interface", "interface": "audio_out" }
+    ] }
+  ],
+  "edges": [
+    { "from": "midi_in_0.midi_events", "to": "poly_0.midi_events" }
+  ]
+}
+"#;
+
+    assert!(region_error(json).contains("interface 'audio_out_0' cannot be inside region 'poly_0'"));
+  }
+
+  #[test]
+  fn rejects_a_node_that_reads_the_voices_of_another_region() {
+    let json = r#"
+{
+  "nodes": [
+    { "id": "midi_in_0", "kind": "interface", "interface": "midi_in" },
+    { "id": "poly_0", "kind": "region", "region": "lib/poly", "lanes": 2, "nodes": [] },
+    { "id": "poly_1", "kind": "region", "region": "lib/poly", "lanes": 2, "nodes": [
+      { "id": "convert_0", "kind": "converter", "unit": "lib/midi-color" }
+    ] }
+  ],
+  "edges": [
+    { "from": "midi_in_0.midi_events", "to": "poly_0.midi_events" },
+    { "from": "midi_in_0.midi_events", "to": "poly_1.midi_events" },
+    { "from": "poly_0.out", "to": "convert_0.input" }
+  ]
+}
+"#;
+
+    assert!(region_error(json).contains("node 'convert_0' in region 'poly_1' reads the voices of region 'poly_0'"));
+  }
+
+  #[test]
+  fn rejects_a_merge_that_is_fed_from_outside_of_its_region() {
+    let json = r#"
+{
+  "nodes": [
+    { "id": "midi_in_0", "kind": "interface", "interface": "midi_in" },
+    { "id": "knob_0", "kind": "module", "unit": "lib/knob" },
+    { "id": "poly_0", "kind": "region", "region": "lib/poly", "lanes": 2, "nodes": [
+      { "id": "merge_0", "kind": "merge", "mode": "sum" }
+    ] }
+  ],
+  "edges": [
+    { "from": "midi_in_0.midi_events", "to": "poly_0.midi_events" },
+    { "from": "knob_0.value", "to": "merge_0.in" }
+  ]
+}
+"#;
+
+    assert!(region_error(json).contains("merge node 'merge_0' needs input from the region 'poly_0' it is in"));
+  }
+
+  #[test]
+  fn rejects_ids_that_are_used_inside_and_outside_of_a_region() {
+    let json = SINE_PATCH.replace("\"id\": \"adsr_0\"", "\"id\": \"audio_out_0\"");
+    let graph: PatchGraph = json.parse().unwrap();
+
+    let error = generate_patch_source(&graph, std_catalog()).unwrap_err();
+
+    assert!(format!("{error:#}").contains("duplicate node id 'audio_out_0'"), "{error:#}");
+  }
+
+  fn region_patch(region: &str, lanes: usize) -> String {
+    format!(
+      r#"{{ "nodes": [
+  {{ "id": "midi_in_0", "kind": "interface", "interface": "midi_in" }},
+  {{ "id": "region_0", "kind": "region", "region": "{region}", "lanes": {lanes}, "nodes": [] }}
+], "edges": [ {{ "from": "midi_in_0.midi_events", "to": "region_0.midi_events" }} ] }}"#
+    )
+  }
+
+  #[test]
+  fn rejects_regions_without_lanes() {
+    assert!(region_error(&region_patch("lib/poly", 0)).contains("region 'region_0' needs at least one lane"));
+  }
+
+  #[test]
+  fn rejects_a_region_that_is_not_in_the_catalog() {
+    assert!(region_error(&region_patch("lib/unison", 4)).contains("region 'region_0' uses unknown unit 'lib/unison'"));
+  }
+
+  #[test]
+  fn rejects_a_unit_that_is_not_a_region_as_a_region() {
+    assert!(region_error(&region_patch("lib/knob", 4)).contains("region 'region_0' uses the unit 'lib/knob', which is a module and not a region"));
+  }
+
+  #[test]
+  fn rejects_a_region_as_a_module() {
+    let json = r#"{ "nodes": [ { "id": "poly_0", "kind": "module", "unit": "lib/poly" } ] }"#;
+
+    assert!(region_error(json).contains("node 'poly_0' has the wrong kind for unit 'lib/poly', which is a region"));
+  }
+
+  const SPREAD_PATCH: &str = r#"
+{
+  "nodes": [
+    { "id": "knob_0", "kind": "module", "unit": "lib/knob" },
+    { "id": "spread_0", "kind": "region", "region": "lib/spread", "lanes": 3, "nodes": [
+      { "id": "voice_0", "kind": "module", "unit": "lib/voice" },
+      { "id": "merge_0", "kind": "merge", "mode": "sum" }
+    ] },
+    { "id": "audio_out_0", "kind": "interface", "interface": "audio_out" }
+  ],
+  "edges": [
+    { "from": "knob_0.value", "to": "spread_0.width" },
+    { "from": "voice_0.out", "to": "merge_0.in" },
+    { "from": "merge_0.out", "to": "audio_out_0.in" }
+  ]
+}
+"#;
+
+  #[test]
+  fn a_region_of_the_library_gets_its_inputs_and_fills_the_lanes_of_its_outputs() {
+    let source = generate(SPREAD_PATCH).unwrap();
+
+    assert!(contains_code(&source, "spread_0: lib::Spread,"), "{source}");
+    assert!(contains_code(&source, "spread_0: <lib::Spread as KahunaRegion>::new(&env, spread_0_voices)"), "{source}");
+    assert!(contains_code(&source, "spread_0__position: Vec<f32>"), "{source}");
+    assert!(contains_code(&source, "spread_0__tone: PolyBuffer<f32>"), "{source}");
+    assert!(
+      contains_code(
+        &source,
+        "self.spread_0.process(self.state.knob_0__value, &mut self.state.spread_0__position, &mut self.state.spread_0__tone);"
+      ),
+      "{source}"
+    );
+  }
+
+  #[test]
+  fn the_nodes_of_a_region_of_the_library_run_once_per_lane() {
+    let source = generate(SPREAD_PATCH).unwrap();
+
+    assert!(contains_code(&source, "for voice in 0..self.spread_0_voices"), "{source}");
+    assert!(contains_code(&source, "spread_0__voice_0: Vec<lib::Voice>"), "{source}");
+  }
+
+  #[test]
+  fn a_region_needs_all_its_inputs() {
+    let json = SPREAD_PATCH.replace("{ \"from\": \"knob_0.value\", \"to\": \"spread_0.width\" },", "");
+
+    assert!(region_error(&json).contains("required input 'spread_0.width' needs exactly one connection, found 0"));
   }
 }

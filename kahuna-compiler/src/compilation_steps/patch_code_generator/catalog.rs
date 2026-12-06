@@ -78,6 +78,8 @@ pub enum CallStyle {
   Converter,
   /// `unit.process(&<Unit as KahunaModule>::Inputs::new(..), &mut <Unit as KahunaModule>::Outputs::new(..))`
   Module,
+  /// `region.process(inputs.., &mut lane_outputs..)`, once per block, outside the lanes.
+  Region,
   /// No instance: `out[frame] = operator(input_0[frame], ..)`, once per sample for an audio
   /// signal output, once per block for a parameter output. A folded operator is applied
   /// pairwise over all connections of its one variadic input.

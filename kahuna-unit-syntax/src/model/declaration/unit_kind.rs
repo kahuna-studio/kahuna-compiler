@@ -2,17 +2,19 @@
 pub enum UnitKind {
   Module,
   Converter,
+  Region,
   ValueOperator,
 }
 
 impl UnitKind {
-  const ALL: [UnitKind; 3] = [UnitKind::Module, UnitKind::Converter, UnitKind::ValueOperator];
+  const ALL: [UnitKind; 4] = [UnitKind::Module, UnitKind::Converter, UnitKind::Region, UnitKind::ValueOperator];
 
-  /// The attribute that marks a struct (modules, converters) or a function (operators) as this kind of unit.
+  /// The attribute that marks a struct (modules, converters, regions) or a function (operators) as this kind of unit.
   pub fn marker(self) -> &'static str {
     match self {
       UnitKind::Module => "kahuna_module",
       UnitKind::Converter => "kahuna_converter",
+      UnitKind::Region => "kahuna_region",
       UnitKind::ValueOperator => "kahuna_value_operator",
     }
   }
