@@ -47,28 +47,36 @@ impl Node {
     }
 }
 
-/// A node together with the id of the region whose `nodes` it is listed in.
-#[derive(Debug, Clone, Copy)]
+/// A node together with the ids of the regions whose `nodes` it is listed in, the outermost first.
+#[derive(Debug, Clone)]
 pub struct PlacedNode<'a> {
     pub node: &'a Node,
-    pub region: Option<&'a str>,
+    pub regions: Vec<&'a str>,
+}
+
+impl PlacedNode<'_> {
+    /// The region the node is listed in directly.
+    pub fn region(&self) -> Option<&str> {
+        self.regions.last().copied()
+    }
 }
 
 impl PatchGraph {
     /// Every node of the graph, regions and the nodes inside them (at any depth), each region
     /// followed by its nodes, in the order they are written.
     pub fn placed_nodes(&self) -> Vec<PlacedNode<'_>> {
-        fn collect<'a>(nodes: &'a [Node], region: Option<&'a str>, placed: &mut Vec<PlacedNode<'a>>) {
+        fn collect<'a>(nodes: &'a [Node], regions: &[&'a str], placed: &mut Vec<PlacedNode<'a>>) {
             for node in nodes {
-                placed.push(PlacedNode { node, region });
+                placed.push(PlacedNode { node, regions: regions.to_vec() });
                 if let Node::Region { id, nodes, .. } = node {
-                    collect(nodes, Some(id), placed);
+                    let inside = [regions, &[id.as_str()]].concat();
+                    collect(nodes, &inside, placed);
                 }
             }
         }
 
         let mut placed = Vec::new();
-        collect(&self.nodes, None, &mut placed);
+        collect(&self.nodes, &[], &mut placed);
         placed
     }
 }
@@ -261,7 +269,7 @@ mod tests {
     fn test_placed_nodes_follow_the_order_they_are_written_in() {
         let graph: PatchGraph = REGION_PATCH.parse().unwrap();
 
-        let placed = graph.placed_nodes().iter().map(|placed| (placed.node.id().to_string(), placed.region.map(str::to_string))).collect::<Vec<_>>();
+        let placed = graph.placed_nodes().iter().map(|placed| (placed.node.id().to_string(), placed.region().map(str::to_string))).collect::<Vec<_>>();
 
         assert_eq!(
             placed,
@@ -271,6 +279,29 @@ mod tests {
                 ("sine_0".to_string(), Some("poly_0".to_string())),
                 ("merge_0".to_string(), Some("poly_0".to_string())),
                 ("audio_out_0".to_string(), None),
+            ]
+        );
+    }
+
+    #[test]
+    fn test_placed_nodes_know_every_region_they_are_inside_of() {
+        let json = r#"{ "nodes": [
+            { "id": "outer_0", "kind": "region", "region": "lib/poly", "lanes": 2, "nodes": [
+                { "id": "inner_0", "kind": "region", "region": "lib/unison", "lanes": 3, "nodes": [
+                    { "id": "sine_0", "kind": "module", "unit": "kahuna-std/sine" }
+                ] }
+            ] }
+        ], "edges": [] }"#;
+        let graph: PatchGraph = json.parse().unwrap();
+
+        let placed = graph.placed_nodes().iter().map(|placed| (placed.node.id().to_string(), placed.regions.join("/"))).collect::<Vec<_>>();
+
+        assert_eq!(
+            placed,
+            [
+                ("outer_0".to_string(), "".to_string()),
+                ("inner_0".to_string(), "outer_0".to_string()),
+                ("sine_0".to_string(), "outer_0/inner_0".to_string()),
             ]
         );
     }

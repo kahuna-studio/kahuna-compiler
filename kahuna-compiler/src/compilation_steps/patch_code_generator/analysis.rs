@@ -1,12 +1,44 @@
 use eyre::{bail, ensure, eyre, Result, WrapErr};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use crate::compilation_steps::patch_code_generator::catalog::{Arity, CallStyle, PortSpec, UnitCatalog, UnitSpec, ValueKind, ValueType};
 use crate::compilation_steps::patch_file_parser::patch_graph::{Edge, Node, PatchGraph, PlacedNode};
 
+/// Where a buffer or a node lives: once for the whole patch, or once per lane of the regions it is in.
+/// `path` lists those regions, the outermost first. The lanes of nested regions lie next to each other:
+/// lane `outer * inner_lanes + inner` of the inner region.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Domain {
   Mono,
-  Poly { poly_id: String },
+  Poly { path: Vec<String> },
+}
+
+impl Domain {
+  /// The domain of what is inside the regions of `path`; outside of all regions for an empty path.
+  pub fn of_path(path: &[String]) -> Domain {
+    if path.is_empty() {
+      Domain::Mono
+    } else {
+      Domain::Poly { path: path.to_vec() }
+    }
+  }
+
+  pub fn path(&self) -> &[String] {
+    match self {
+      Domain::Mono => &[],
+      Domain::Poly { path } => path,
+    }
+  }
+
+  /// The region whose lanes this is: the innermost one.
+  pub fn innermost_region(&self) -> Option<&str> {
+    self.path().last().map(String::as_str)
+  }
+
+  /// Whether a buffer of this domain can be read from `consumer`: it holds the values of the regions
+  /// the consumer is in or of some of the outer ones, and every inner lane reads the value of its outer lane.
+  pub fn can_be_read_from(&self, consumer: &[String]) -> bool {
+    consumer.starts_with(self.path())
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -120,6 +152,7 @@ fn analyze_node(
 
   let (run_domain, output_domain) = derive_domains(placed, &sources)?;
   let behavior = behavior_of(node, catalog)?;
+  ensure_lane_outputs_can_be_sliced(node.id(), &behavior, &run_domain)?;
   let (input_ports, output_ports) = port_specs(&behavior, &sources);
 
   let inputs = resolve_inputs(node.id(), &input_ports, &wired)?;
@@ -141,6 +174,20 @@ fn analyze_node(
     inputs,
     outputs,
   })
+}
+
+/// A region inside another region is called once per outer lane with its part of every output. A signal
+/// output is a `PolyBuffer` that the region gets as a whole, so only regions outside of others can have one.
+fn ensure_lane_outputs_can_be_sliced(id: &str, behavior: &Behavior, run_domain: &Domain) -> Result<()> {
+  let Behavior::Region { spec, .. } = behavior else { return Ok(()) };
+  let outer = run_domain.innermost_region();
+  match (outer, spec.outputs.iter().find(|output| output.kind == ValueKind::Signal)) {
+    (Some(outer), Some(signal)) => bail!(
+      "region '{id}' in region '{outer}' has the signal output '{}', which only a region outside of others can have yet",
+      signal.name
+    ),
+    _ => Ok(()),
+  }
 }
 
 fn behavior_of(node: &Node, catalog: &dyn UnitCatalog) -> Result<Behavior> {
@@ -220,64 +267,51 @@ fn port_specs(behavior: &Behavior, sources: &[BufferRef]) -> (Vec<PortSpec>, Vec
 
 /// Returns `(run_domain, output_domain)`.
 ///
-/// What runs per lane is what a region lists in its `nodes`. The region itself and everything
-/// outside runs once, and a `merge` is the only node that leaves the lanes: it runs once, and
-/// its output can be used outside. Anything coming into a region from outside reaches every lane.
+/// What runs per lane is what a region lists in its `nodes`. A region runs once per lane of the region
+/// around it, or once if it is outside of all; its outputs hold the lanes inside of it. A `merge` is the
+/// only node that leaves the lanes of its region: it runs and has its output where the region around that
+/// region runs. Anything coming into a region from outside reaches every lane.
 fn derive_domains(placed: &PlacedNode, sources: &[BufferRef]) -> Result<(Domain, Domain)> {
   let id = placed.node.id();
-  let regions_read = distinct_poly_ids(sources);
+  let enclosing = placed.regions.iter().map(|region| region.to_string()).collect::<Vec<_>>();
 
-  match (placed.node, placed.region) {
+  match (placed.node, placed.region()) {
     (Node::Interface { .. }, Some(region)) => bail!("interface '{id}' cannot be inside region '{region}'"),
-    (Node::Region { .. }, Some(outer)) => bail!("region '{id}' cannot be nested in region '{outer}' yet"),
     (Node::Merge { .. }, None) => {
       bail!("merge node '{id}' is outside of any region: put it into the nodes of the region it combines")
     }
-    (Node::Region { id, .. }, None) => {
-      ensure_mono_sources(id, &regions_read)?;
-      Ok((Domain::Mono, Domain::Poly { poly_id: id.clone() }))
+    (Node::Region { id, .. }, _) => {
+      ensure_sources_are_readable(id, &enclosing, sources)?;
+      Ok((Domain::of_path(&enclosing), Domain::of_path(&[enclosing.clone(), vec![id.clone()]].concat())))
     }
     (Node::Merge { .. }, Some(region)) => {
-      let all_sources_are_lanes_of_the_region =
-        sources.iter().all(|source| source.domain == Domain::Poly { poly_id: region.to_string() });
+      let all_sources_are_lanes_of_the_region = sources.iter().all(|source| source.domain == Domain::of_path(&enclosing));
       ensure!(
         !sources.is_empty() && all_sources_are_lanes_of_the_region,
         "merge node '{id}' needs input from the region '{region}' it is in"
       );
-      Ok((Domain::Mono, Domain::Mono))
+      let outside = Domain::of_path(&enclosing[..enclosing.len() - 1]);
+      Ok((outside.clone(), outside))
     }
-    (_, None) => {
-      ensure_mono_sources(id, &regions_read)?;
-      Ok((Domain::Mono, Domain::Mono))
-    }
-    (_, Some(region)) => {
-      if let Some(other) = regions_read.iter().find(|read| **read != region) {
-        bail!("node '{id}' in region '{region}' reads the voices of region '{other}'");
-      }
-      let domain = Domain::Poly { poly_id: region.to_string() };
+    _ => {
+      ensure_sources_are_readable(id, &enclosing, sources)?;
+      let domain = Domain::of_path(&enclosing);
       Ok((domain.clone(), domain))
     }
   }
 }
 
-/// A node outside every region can only use what a merge has combined.
-fn ensure_mono_sources(id: &str, regions_read: &[&str]) -> Result<()> {
-  match regions_read.first() {
-    Some(region) => bail!("node '{id}' is fed by the voices of region '{region}', route it through a merge node of that region"),
-    None => Ok(()),
+/// A node can read what is outside of all regions, and the lanes of the regions it is in. What other
+/// lanes have produced reaches it only through a merge.
+fn ensure_sources_are_readable(id: &str, enclosing: &[String], sources: &[BufferRef]) -> Result<()> {
+  let Some(unreadable) = sources.iter().find(|source| !source.domain.can_be_read_from(enclosing)) else {
+    return Ok(());
+  };
+  let other = unreadable.domain.innermost_region().unwrap_or_default();
+  match enclosing.last() {
+    Some(region) => bail!("node '{id}' in region '{region}' reads the voices of region '{other}'"),
+    None => bail!("node '{id}' is fed by the voices of region '{other}', route it through a merge node of that region"),
   }
-}
-
-fn distinct_poly_ids(sources: &[BufferRef]) -> Vec<&str> {
-  sources
-    .iter()
-    .filter_map(|source| match &source.domain {
-      Domain::Poly { poly_id } => Some(poly_id.as_str()),
-      Domain::Mono => None,
-    })
-    .collect::<BTreeSet<_>>()
-    .into_iter()
-    .collect()
 }
 
 fn resolve_inputs(

@@ -182,9 +182,20 @@ the region from outside, such as a cutoff from a knob, reaches every lane. The o
 listed in `nodes` as well: it combines the lanes, runs once, and its output can be used outside. The edges stay one
 flat list, and node ids are unique across the whole patch. The compiler rejects a node outside a region that reads
 the lanes of one without a merge, a merge outside a region or fed from elsewhere, a node that reads the lanes of
-another region, an interface node inside a region, and for now a region inside a region. Earlier the region was
+another region, and an interface node inside a region. Earlier the region was
 derived from the nodes between a `poly` node and its `merge`; listing them makes the patch say what runs per lane,
 and a patch with the old `poly` node is rejected with a message that names the new form.
+
+**Regions nest.** A `region` node can be listed in the `nodes` of another region, e.g. a `unison` inside every voice
+of a `poly`. The lanes of the inner region lie next to each other: with 4 voices of 3 unison lanes there are 12 lanes,
+and lane `voice * 3 + unison` is the unison lane `unison` of voice `voice`. The inner region runs once per outer lane
+(it has one instance per outer lane, so a `poly` inside a `poly` keeps its notes per outer lane), and it gets its part
+of every lane output. A node inside the inner region reads the values of the outer region as they are: every inner
+lane gets the value of its outer lane. The other way round it needs a `merge`, and each `merge` combines the lanes of
+the region it is listed in: the merge inside the inner region leaves one value per outer lane, and a merge of the
+outer region combines those. A node of the outer region that reads the inner lanes without a merge is rejected. A
+region inside another cannot have a signal output yet, since it would need a window into the buffer of the outer
+region.
 
 **A region is a unit of a library.** It is declared like a converter with `#[kahuna_region(id = "...")]`: `#[input]`
 ports take what comes from outside, `#[output]` ports hold one value per lane. `init(env, lanes)` creates it, and

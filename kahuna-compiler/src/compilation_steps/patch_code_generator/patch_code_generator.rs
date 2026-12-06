@@ -93,19 +93,19 @@ fn buffer_type(buffer: &BufferRef) -> TokenStream {
 fn buffer_initializer(buffer: &BufferRef) -> TokenStream {
   match (buffer.kind, &buffer.domain) {
     (ValueKind::Events, Domain::Mono) => quote!(Vec::new()),
-    (ValueKind::Events, Domain::Poly { poly_id }) => {
-      let voices = voices_ident(poly_id);
-      quote!((0..#voices).map(|_| Vec::new()).collect())
+    (ValueKind::Events, Domain::Poly { path }) => {
+      let lanes = lane_count(path, &quote!());
+      quote!((0..#lanes).map(|_| Vec::new()).collect())
     }
     (ValueKind::Signal, Domain::Mono) => quote!(vec![Default::default(); max_buffer_size]),
-    (ValueKind::Signal, Domain::Poly { poly_id }) => {
-      let voices = voices_ident(poly_id);
-      quote!(PolyBuffer::new(#voices, max_buffer_size))
+    (ValueKind::Signal, Domain::Poly { path }) => {
+      let lanes = lane_count(path, &quote!());
+      quote!(PolyBuffer::new(#lanes, max_buffer_size))
     }
     (ValueKind::Parameter, Domain::Mono) => quote!(Default::default()),
-    (ValueKind::Parameter, Domain::Poly { poly_id }) => {
-      let voices = voices_ident(poly_id);
-      quote!(vec![Default::default(); #voices])
+    (ValueKind::Parameter, Domain::Poly { path }) => {
+      let lanes = lane_count(path, &quote!());
+      quote!(vec![Default::default(); #lanes])
     }
     (ValueKind::Number, _) => unreachable!("Number is a port kind, never the kind of a buffer"),
   }
@@ -198,7 +198,7 @@ fn instance_code(node: &AnalyzedNode) -> Result<Option<InstanceCode>> {
       quote!(Box<dyn AudioOutputNode>),
       quote!(factory.create_audio_out()),
     )),
-    Behavior::Region { spec, .. } => Some(region_instance(&node.id, spec)?),
+    Behavior::Region { spec, .. } => Some(region_instance(&node.id, spec, &node.run_domain)?),
     // value operators are plain functions without an instance
     Behavior::Unit { spec } if matches!(spec.call_style, CallStyle::ValueOperator { .. }) => None,
     Behavior::Unit { spec } => Some(unit_instance(spec, &node.run_domain)?),
@@ -212,12 +212,21 @@ fn instance_code(node: &AnalyzedNode) -> Result<Option<InstanceCode>> {
   }))
 }
 
-/// A region is created with its number of lanes.
-fn region_instance(id: &str, spec: &UnitSpec) -> Result<(TokenStream, TokenStream)> {
+/// A region is created with its number of lanes, once for each lane of the regions around it.
+fn region_instance(id: &str, spec: &UnitSpec, domain: &Domain) -> Result<(TokenStream, TokenStream)> {
   let unit_type = parse_path(&spec.type_path)?;
   let lanes = voices_ident(id);
 
-  Ok((quote!(#unit_type), quote!(<#unit_type as KahunaRegion>::new(&env, #lanes))))
+  Ok(match domain {
+    Domain::Mono => (quote!(#unit_type), quote!(<#unit_type as KahunaRegion>::new(&env, #lanes))),
+    Domain::Poly { path } => {
+      let outer_lanes = lane_count(path, &quote!());
+      (
+        quote!(Vec<#unit_type>),
+        quote!((0..#outer_lanes).map(|_| <#unit_type as KahunaRegion>::new(&env, #lanes)).collect()),
+      )
+    }
+  })
 }
 
 fn unit_instance(spec: &UnitSpec, domain: &Domain) -> Result<(TokenStream, TokenStream)> {
@@ -225,11 +234,11 @@ fn unit_instance(spec: &UnitSpec, domain: &Domain) -> Result<(TokenStream, Token
 
   Ok(match domain {
     Domain::Mono => (quote!(#unit_type), quote!(#unit_type::new(&env))),
-    Domain::Poly { poly_id } => {
-      let voices = voices_ident(poly_id);
+    Domain::Poly { path } => {
+      let lanes = lane_count(path, &quote!());
       (
         quote!(Vec<#unit_type>),
-        quote!((0..#voices).map(|_| #unit_type::new(&env)).collect()),
+        quote!((0..#lanes).map(|_| #unit_type::new(&env)).collect()),
       )
     }
   })
@@ -242,7 +251,7 @@ fn unit_instance(spec: &UnitSpec, domain: &Domain) -> Result<(TokenStream, Token
 enum ProcessStep<'patch> {
   Single(&'patch AnalyzedNode),
   PolyRegion {
-    poly_id: &'patch str,
+    path: &'patch [String],
     nodes: &'patch [AnalyzedNode],
   },
 }
@@ -267,8 +276,8 @@ fn group_into_steps(nodes: &[AnalyzedNode]) -> Vec<ProcessStep<'_>> {
     .chunk_by(|left, right| left.run_domain == right.run_domain)
     .flat_map(|run| match &run[0].run_domain {
       Domain::Mono => run.iter().map(ProcessStep::Single).collect::<Vec<_>>(),
-      Domain::Poly { poly_id } => vec![ProcessStep::PolyRegion {
-        poly_id,
+      Domain::Poly { path } => vec![ProcessStep::PolyRegion {
+        path,
         nodes: run,
       }],
     })
@@ -278,15 +287,15 @@ fn group_into_steps(nodes: &[AnalyzedNode]) -> Vec<ProcessStep<'_>> {
 fn emit_step(step: &ProcessStep) -> Result<TokenStream> {
   match step {
     ProcessStep::Single(node) => emit_node_call(node),
-    ProcessStep::PolyRegion { poly_id, nodes } => {
-      let voices = voices_ident(poly_id);
+    ProcessStep::PolyRegion { path, nodes } => {
+      let lanes = lane_count(path, &quote!(self.));
       let calls = nodes
         .iter()
         .map(emit_node_call)
         .collect::<Result<Vec<_>>>()?;
 
       Ok(quote! {
-                for voice in 0..self.#voices {
+                for voice in 0..#lanes {
                     #(#calls)*
                 }
             })
@@ -312,14 +321,15 @@ fn emit_node_call(node: &AnalyzedNode) -> Result<TokenStream> {
   }
 }
 
-/// Sums the voices, or averages them; the values can be of any type that implements `Mix`.
+/// Sums the lanes of the region it is in, or averages them; the values can be of any type that implements `Mix`.
+/// Inside another region it does this for every lane of that region, with `voice` the lane of the outer region.
 fn emit_merge(node: &AnalyzedNode, mode: MergeMode) -> Result<TokenStream> {
   let source = &only_connection(node)?.source;
-  let Domain::Poly { poly_id } = &source.domain else {
-    bail!("merge node '{}' is not fed by a poly region", node.id);
+  let Some((region, outer_path)) = source.domain.path().split_last() else {
+    bail!("merge node '{}' is not fed by a region", node.id);
   };
 
-  let voices = voices_ident(poly_id);
+  let voices = voices_ident(region);
   let source_field = buffer_field(source);
   let output_field = buffer_field(only_output(node)?);
   // The values are combined with `Mix`; rustc reports a value type that does not implement it.
@@ -332,13 +342,29 @@ fn emit_merge(node: &AnalyzedNode, mode: MergeMode) -> Result<TokenStream> {
     MergeMode::Sum => quote!(),
   };
 
-  Ok(quote! {
+  if outer_path.is_empty() {
+    return Ok(quote! {
         self.state.#output_field[..frames].fill(Default::default());
         #gain
         for voice in 0..self.#voices {
             let voice_samples = self.state.#source_field.voice(voice);
             for frame in 0..frames {
                 self.state.#output_field[frame] = Mix::add(self.state.#output_field[frame], #contribution);
+            }
+        }
+    });
+  }
+
+  Ok(quote! {
+        {
+            #gain
+            self.state.#output_field.voice_mut(voice)[..frames].fill(Default::default());
+            for lane in 0..self.#voices {
+                let voice_samples = self.state.#source_field.voice(voice * self.#voices + lane);
+                for frame in 0..frames {
+                    let mixed = Mix::add(self.state.#output_field.voice(voice)[frame], #contribution);
+                    self.state.#output_field.voice_mut(voice)[frame] = mixed;
+                }
             }
         }
     })
@@ -406,6 +432,7 @@ fn emit_value_operator(node: &AnalyzedNode, spec: &UnitSpec, fold: bool) -> Resu
 /// One input value: the current sample of an audio signal, or a parameter's value.
 fn operator_argument(source: &BufferRef, consumer: &Domain, per_sample: bool) -> TokenStream {
   let field = buffer_field(source);
+  let lane = lane_index(&source.domain, consumer);
   let voice_scoped = matches!(
         (&source.domain, consumer),
         (Domain::Poly { .. }, Domain::Poly { .. })
@@ -413,9 +440,9 @@ fn operator_argument(source: &BufferRef, consumer: &Domain, per_sample: bool) ->
 
   match (source.kind, voice_scoped) {
     (ValueKind::Signal, false) if per_sample => quote!(self.state.#field[frame]),
-    (ValueKind::Signal, true) if per_sample => quote!(self.state.#field.voice(voice)[frame]),
+    (ValueKind::Signal, true) if per_sample => quote!(self.state.#field.voice(#lane)[frame]),
     (_, false) => quote!(self.state.#field),
-    (_, true) => quote!(self.state.#field[voice]),
+    (_, true) => quote!(self.state.#field[#lane]),
   }
 }
 
@@ -442,9 +469,20 @@ fn emit_region_call(node: &AnalyzedNode) -> Result<TokenStream> {
       Ok(read_expression(&connection.source, &node.run_domain))
     })
     .collect::<Result<Vec<_>>>()?;
-  let lane_outputs = node.outputs.iter().map(whole_buffer_mut);
+  let lane_outputs = node.outputs.iter().map(|output| lane_outputs_of_region(node, output));
 
   Ok(quote!(#instance.process(#(#inputs,)* #(#lane_outputs),*);))
+}
+
+/// A region outside of others gets its outputs whole. A region inside another gets the part of every output
+/// that belongs to the lane of the outer region it is called for.
+fn lane_outputs_of_region(node: &AnalyzedNode, output: &BufferRef) -> TokenStream {
+  if node.run_domain == Domain::Mono {
+    return whole_buffer_mut(output);
+  }
+  let field = buffer_field(output);
+  let own_lanes = voices_ident(&node.id);
+  quote!(&mut self.state.#field[voice * self.#own_lanes..(voice + 1) * self.#own_lanes])
 }
 
 fn converter_arguments(node: &AnalyzedNode) -> Result<TokenStream> {
@@ -484,8 +522,10 @@ fn module_input_argument(input: &ResolvedInput, consumer: &Domain) -> TokenStrea
 
 /// Expression reading `source` from a consumer running in `consumer` domain.
 /// Poly buffers are voice-scoped only when the consumer is itself polyphonic.
+/// A consumer in a region inside the region of the buffer reads the value of its outer lane.
 fn read_expression(source: &BufferRef, consumer: &Domain) -> TokenStream {
   let field = buffer_field(source);
+  let lane = lane_index(&source.domain, consumer);
   let voice_scoped = matches!(
         (&source.domain, consumer),
         (Domain::Poly { .. }, Domain::Poly { .. })
@@ -493,11 +533,11 @@ fn read_expression(source: &BufferRef, consumer: &Domain) -> TokenStream {
 
   match (source.kind, voice_scoped) {
     (ValueKind::Events, false) => quote!(&self.state.#field),
-    (ValueKind::Events, true) => quote!(&self.state.#field[voice]),
+    (ValueKind::Events, true) => quote!(&self.state.#field[#lane]),
     (ValueKind::Signal, false) => quote!(&self.state.#field[..frames]),
-    (ValueKind::Signal, true) => quote!(&self.state.#field.voice(voice)[..frames]),
+    (ValueKind::Signal, true) => quote!(&self.state.#field.voice(#lane)[..frames]),
     (ValueKind::Parameter, false) => quote!(self.state.#field),
-    (ValueKind::Parameter, true) => quote!(self.state.#field[voice]),
+    (ValueKind::Parameter, true) => quote!(self.state.#field[#lane]),
     (ValueKind::Number, _) => unreachable!("Number is a port kind, never the kind of a buffer"),
   }
 }
@@ -530,11 +570,38 @@ fn voices_ident(poly_id: &str) -> Ident {
   format_ident!("{}_voices", rust_name(poly_id))
 }
 
+/// How many lanes the regions of `path` have together: their lane counts multiplied. `owner` is `self.`
+/// where the counts are fields of the patch, and empty where they are variables.
+fn lane_count(path: &[String], owner: &TokenStream) -> TokenStream {
+  path
+    .iter()
+    .map(|region| {
+      let voices = voices_ident(region);
+      quote!(#owner #voices)
+    })
+    .reduce(|outer, inner| quote!(#outer * #inner))
+    .expect("a domain with lanes is inside of a region")
+}
+
+/// The lane of `source` that a node running in `consumer` reads. The lanes of an inner region are numbered
+/// `outer * inner_lanes + inner`, so dividing by the lanes inside of the source's region gives the outer lane.
+fn lane_index(source: &Domain, consumer: &Domain) -> TokenStream {
+  let inside_of_source = &consumer.path()[source.path().len().min(consumer.path().len())..];
+  match inside_of_source {
+    [] => quote!(voice),
+    [only] => {
+      let voices = voices_ident(only);
+      quote!(voice / self.#voices)
+    }
+    several => {
+      let lanes = lane_count(several, &quote!(self.));
+      quote!(voice / (#lanes))
+    }
+  }
+}
+
 fn buffer_field(buffer: &BufferRef) -> Ident {
-  let region_prefix = match &buffer.domain {
-    Domain::Poly { poly_id } if *poly_id != buffer.node_id => Some(poly_id.as_str()),
-    _ => None,
-  };
+  let region_prefix = buffer.domain.innermost_region().filter(|region| *region != buffer.node_id);
   let name = region_prefix
     .into_iter()
     .chain([buffer.node_id.as_str(), buffer.port_name.as_str()])
@@ -546,9 +613,9 @@ fn buffer_field(buffer: &BufferRef) -> Ident {
 }
 
 fn instance_ident(node: &AnalyzedNode) -> Ident {
-  let name = match (&node.behavior, &node.run_domain) {
-    (_, Domain::Poly { poly_id }) => format!("{}__{}", rust_name(poly_id), rust_name(&node.id)),
-    _ => rust_name(&node.id),
+  let name = match node.run_domain.innermost_region() {
+    Some(region) => format!("{}__{}", rust_name(region), rust_name(&node.id)),
+    None => rust_name(&node.id),
   };
 
   format_ident!("{}", name)
@@ -637,6 +704,99 @@ mod tests {
   ]
 }
 "#;
+
+  /// Every voice of a poly region has a unison region of three oscillators, detuned by their position.
+  const NESTED_PATCH: &str = r#"
+{
+  "nodes": [
+    { "id": "midi_in_0", "kind": "interface", "interface": "midi_in" },
+    { "id": "poly_0", "kind": "region", "region": "kahuna-std/poly", "lanes": 4, "nodes": [
+      { "id": "freq_conv_0", "kind": "converter", "unit": "kahuna-std/to-freq" },
+      { "id": "unison_0", "kind": "region", "region": "kahuna-std/unison", "lanes": 3, "nodes": [
+        { "id": "detune_0", "kind": "operator", "unit": "kahuna-std/scale-offset" },
+        { "id": "add_0", "kind": "operator", "unit": "kahuna-std/add" },
+        { "id": "sine_osc_0", "kind": "module", "unit": "kahuna-std/sine" },
+        { "id": "merge_inner_0", "kind": "merge", "mode": "sum" }
+      ] },
+      { "id": "merge_0", "kind": "merge", "mode": "average" }
+    ] },
+    { "id": "audio_out_0", "kind": "interface", "interface": "audio_out" }
+  ],
+  "edges": [
+    { "from": "midi_in_0.midi_events", "to": "poly_0.midi_events" },
+    { "from": "poly_0.out", "to": "freq_conv_0.midi_events" },
+    { "from": "unison_0.position", "to": "detune_0.input" },
+    { "from": "freq_conv_0.out", "to": "add_0.in[0]" },
+    { "from": "detune_0.out", "to": "add_0.in[1]" },
+    { "from": "add_0.out", "to": "sine_osc_0.frequency" },
+    { "from": "sine_osc_0.out", "to": "merge_inner_0.in" },
+    { "from": "merge_inner_0.out", "to": "merge_0.in" },
+    { "from": "merge_0.out", "to": "audio_out_0.in" }
+  ]
+}
+"#;
+
+  fn region_error_with_std(json: &str) -> String {
+    let graph: PatchGraph = json.parse().unwrap();
+    format!("{:#}", generate_patch_source(&graph, std_catalog()).unwrap_err())
+  }
+
+  fn nested_source() -> String {
+    let graph: PatchGraph = NESTED_PATCH.parse().unwrap();
+    generate_patch_source(&graph, std_catalog()).unwrap()
+  }
+
+  #[test]
+  fn the_lanes_of_nested_regions_are_multiplied() {
+    let source = nested_source();
+
+    assert!(contains_code(&source, "unison_0__position: Vec<kahuna_std::regions::unison::UnisonPositionValue>,"), "{source}");
+    assert!(contains_code(&source, "unison_0__position: vec![Default::default(); poly_0_voices * unison_0_voices],"), "{source}");
+    assert!(contains_code(&source, "unison_0__sine_osc_0: Vec<kahuna_std::modules::sine_osc::SineOsc>,"), "{source}");
+    assert!(contains_code(&source, "(0..poly_0_voices * unison_0_voices).map(|_| kahuna_std::modules::sine_osc::SineOsc::new(&env)).collect()"), "{source}");
+  }
+
+  #[test]
+  fn a_region_inside_another_is_created_for_every_lane_of_the_outer_one_and_called_for_each() {
+    let source = nested_source();
+
+    assert!(contains_code(&source, "poly_0__unison_0: Vec<kahuna_std::regions::unison::Unison>,"), "{source}");
+    assert!(
+      contains_code(&source, "(0..poly_0_voices).map(|_| <kahuna_std::regions::unison::Unison as KahunaRegion>::new(&env, unison_0_voices)).collect()"),
+      "{source}"
+    );
+    assert!(
+      contains_code(
+        &source,
+        "self.poly_0__unison_0[voice].process(\
+           &mut self.state.unison_0__index[voice * self.unison_0_voices..(voice + 1) * self.unison_0_voices],"
+      ),
+      "{source}"
+    );
+  }
+
+  #[test]
+  fn the_nodes_of_the_inner_region_run_for_every_combination_of_lanes() {
+    let source = nested_source();
+
+    assert!(contains_code(&source, "for voice in 0..self.poly_0_voices * self.unison_0_voices {"), "{source}");
+    assert!(
+      contains_code(&source, "kahuna_std::value_operators::arithmetic::add(self.state.poly_0__freq_conv_0__out[voice / self.unison_0_voices],"),
+      "{source}"
+    );
+  }
+
+  #[test]
+  fn each_merge_combines_the_lanes_of_its_own_region() {
+    let source = nested_source();
+
+    assert!(
+      contains_code(&source, "let voice_samples = self.state.unison_0__sine_osc_0__out.voice(voice * self.unison_0_voices + lane);"),
+      "{source}"
+    );
+    assert!(contains_code(&source, "self.state.poly_0__merge_inner_0__out.voice_mut(voice)[..frames].fill(Default::default());"), "{source}");
+    assert!(contains_code(&source, "let voice_samples = self.state.poly_0__merge_inner_0__out.voice(voice);"), "{source}");
+  }
 
   #[test]
   fn a_unison_region_without_inputs_gives_every_lane_its_index_count_and_position() {
@@ -1284,22 +1444,42 @@ mod tests {
   }
 
   #[test]
-  fn rejects_a_region_nested_in_another_region() {
+  fn rejects_what_reads_the_lanes_of_a_region_inside_without_a_merge_of_it() {
+    let json = NESTED_PATCH.replace(r#""to": "merge_0.in""#, r#""to": "merge_0.in" }, { "from": "sine_osc_0.out", "to": "gain_0.in[1]""#);
+    let json = json.replace(
+      r#"{ "id": "merge_0", "kind": "merge", "mode": "average" }"#,
+      r#"{ "id": "gain_0", "kind": "operator", "unit": "kahuna-std/multiply" }, { "id": "merge_0", "kind": "merge", "mode": "average" }"#,
+    );
+
+    assert!(region_error_with_std(&json).contains("node 'gain_0' in region 'poly_0' reads the voices of region 'unison_0'"));
+  }
+
+  #[test]
+  fn rejects_a_merge_that_is_fed_by_the_lanes_of_a_region_inside_its_own() {
+    let json = NESTED_PATCH.replace(r#"{ "from": "merge_inner_0.out", "to": "merge_0.in" }"#, r#"{ "from": "sine_osc_0.out", "to": "merge_0.in" }"#);
+
+    assert!(region_error_with_std(&json).contains("merge node 'merge_0' needs input from the region 'poly_0' it is in"));
+  }
+
+  #[test]
+  fn rejects_a_region_with_a_signal_output_inside_another_region() {
     let json = r#"
 {
   "nodes": [
     { "id": "midi_in_0", "kind": "interface", "interface": "midi_in" },
+    { "id": "knob_0", "kind": "module", "unit": "lib/knob" },
     { "id": "outer_0", "kind": "region", "region": "lib/poly", "lanes": 2, "nodes": [
-      { "id": "inner_0", "kind": "region", "region": "lib/poly", "lanes": 2, "nodes": [] }
+      { "id": "spread_0", "kind": "region", "region": "lib/spread", "lanes": 3, "nodes": [] }
     ] }
   ],
   "edges": [
-    { "from": "midi_in_0.midi_events", "to": "outer_0.midi_events" }
+    { "from": "midi_in_0.midi_events", "to": "outer_0.midi_events" },
+    { "from": "knob_0.value", "to": "spread_0.width" }
   ]
 }
 "#;
 
-    assert!(region_error(json).contains("region 'inner_0' cannot be nested in region 'outer_0' yet"));
+    assert!(region_error(json).contains("region 'spread_0' in region 'outer_0' has the signal output 'tone'"));
   }
 
   #[test]
