@@ -3,8 +3,8 @@
 #[allow(unused_imports)]
 use kahuna_core::{
     io_nodes::{AudioOutputNode, IoNodeFactory, MidiInputNode},
-    midi::{polyphony::poly_buffer::PolyBuffer, MidiEvent},
-    patch::KahunaPatch, KahunaConverter, KahunaModule, KahunaRegion, Mix, ModuleEnv,
+    lane_buffer::LaneBuffer, midi::MidiEvent, patch::KahunaPatch, KahunaConverter,
+    KahunaModule, KahunaRegion, Mix, ModuleEnv,
 };
 #[allow(non_snake_case)]
 pub struct PatchState {
@@ -13,33 +13,33 @@ pub struct PatchState {
     poly_0__to_freq_0__out: Vec<
         kahuna_std::converters::midi_event_to_frequency_parameter::MidiEventToFrequencyParameterOutValue,
     >,
-    poly_0__sine_0__out: PolyBuffer<kahuna_std::modules::sine_osc::SineOscOutValue>,
+    poly_0__sine_0__out: LaneBuffer<kahuna_std::modules::sine_osc::SineOscOutValue>,
     poly_0__to_gate_0__out: Vec<
         kahuna_std::converters::midi_event_to_gate_parameter::MidiEventToGateParameterOutValue,
     >,
-    poly_0__adsr_0__envelope: PolyBuffer<
+    poly_0__adsr_0__envelope: LaneBuffer<
         kahuna_std::modules::adsr_envelope::AdsrEnvelopeEnvelopeValue,
     >,
-    poly_0__multiply_0__out: PolyBuffer<f32>,
+    poly_0__multiply_0__out: LaneBuffer<f32>,
     merge_0__out: Vec<f32>,
 }
 impl PatchState {
-    pub fn new(poly_0_voices: usize, max_buffer_size: usize) -> Self {
+    pub fn new(poly_0_lanes: usize, max_buffer_size: usize) -> Self {
         Self {
             midi_in_0__midi_events: Vec::new(),
-            poly_0__out: (0..poly_0_voices).map(|_| Vec::new()).collect(),
-            poly_0__to_freq_0__out: vec![Default::default(); poly_0_voices],
-            poly_0__sine_0__out: PolyBuffer::new(poly_0_voices, max_buffer_size),
-            poly_0__to_gate_0__out: vec![Default::default(); poly_0_voices],
-            poly_0__adsr_0__envelope: PolyBuffer::new(poly_0_voices, max_buffer_size),
-            poly_0__multiply_0__out: PolyBuffer::new(poly_0_voices, max_buffer_size),
+            poly_0__out: (0..poly_0_lanes).map(|_| Vec::new()).collect(),
+            poly_0__to_freq_0__out: vec![Default::default(); poly_0_lanes],
+            poly_0__sine_0__out: LaneBuffer::new(poly_0_lanes, max_buffer_size),
+            poly_0__to_gate_0__out: vec![Default::default(); poly_0_lanes],
+            poly_0__adsr_0__envelope: LaneBuffer::new(poly_0_lanes, max_buffer_size),
+            poly_0__multiply_0__out: LaneBuffer::new(poly_0_lanes, max_buffer_size),
             merge_0__out: vec![Default::default(); max_buffer_size],
         }
     }
 }
 #[allow(non_snake_case)]
 pub struct Patch {
-    poly_0_voices: usize,
+    poly_0_lanes: usize,
     midi_in_0: Box<dyn MidiInputNode>,
     poly_0: kahuna_std::regions::poly::Poly,
     poly_0__to_freq_0: Vec<
@@ -60,36 +60,36 @@ impl Patch {
         max_buffer_size: usize,
         factory: &dyn IoNodeFactory,
     ) -> Self {
-        let poly_0_voices: usize = 8usize;
+        let poly_0_lanes: usize = 8usize;
         let env = ModuleEnv {
             sample_rate,
             max_buffer_size,
         };
         Self {
-            poly_0_voices,
+            poly_0_lanes,
             midi_in_0: factory.create_midi_in(),
             poly_0: <kahuna_std::regions::poly::Poly as KahunaRegion>::new(
                 &env,
-                poly_0_voices,
+                poly_0_lanes,
             ),
-            poly_0__to_freq_0: (0..poly_0_voices)
+            poly_0__to_freq_0: (0..poly_0_lanes)
                 .map(|_| kahuna_std::converters::midi_event_to_frequency_parameter::MidiEventToFrequencyParameter::new(
                     &env,
                 ))
                 .collect(),
-            poly_0__sine_0: (0..poly_0_voices)
+            poly_0__sine_0: (0..poly_0_lanes)
                 .map(|_| kahuna_std::modules::sine_osc::SineOsc::new(&env))
                 .collect(),
-            poly_0__to_gate_0: (0..poly_0_voices)
+            poly_0__to_gate_0: (0..poly_0_lanes)
                 .map(|_| kahuna_std::converters::midi_event_to_gate_parameter::MidiEventToGateParameter::new(
                     &env,
                 ))
                 .collect(),
-            poly_0__adsr_0: (0..poly_0_voices)
+            poly_0__adsr_0: (0..poly_0_lanes)
                 .map(|_| kahuna_std::modules::adsr_envelope::AdsrEnvelope::new(&env))
                 .collect(),
             audio_out_0: factory.create_audio_out(),
-            state: PatchState::new(poly_0_voices, max_buffer_size),
+            state: PatchState::new(poly_0_lanes, max_buffer_size),
         }
     }
 }
@@ -98,63 +98,60 @@ impl KahunaPatch for Patch {
         self.midi_in_0.process(&mut self.state.midi_in_0__midi_events);
         self.poly_0
             .process(&self.state.midi_in_0__midi_events, &mut self.state.poly_0__out);
-        for voice in 0..self.poly_0_voices {
-            self.poly_0__to_freq_0[voice]
+        for lane in 0..self.poly_0_lanes {
+            self.poly_0__to_freq_0[lane]
                 .process(
-                    &self.state.poly_0__out[voice],
-                    &mut self.state.poly_0__to_freq_0__out[voice],
+                    &self.state.poly_0__out[lane],
+                    &mut self.state.poly_0__to_freq_0__out[lane],
                 );
-            self.poly_0__sine_0[voice]
+            self.poly_0__sine_0[lane]
                 .process(
                     &<kahuna_std::modules::sine_osc::SineOsc as kahuna_core::KahunaModule>::Inputs::new(
-                        self.state.poly_0__to_freq_0__out[voice],
+                        self.state.poly_0__to_freq_0__out[lane],
                     ),
                     &mut <kahuna_std::modules::sine_osc::SineOsc as kahuna_core::KahunaModule>::Outputs::new(
-                        &mut self.state.poly_0__sine_0__out.voice_mut(voice)[..frames],
+                        &mut self.state.poly_0__sine_0__out.lane_mut(lane)[..frames],
                     ),
                 );
-            self.poly_0__to_gate_0[voice]
+            self.poly_0__to_gate_0[lane]
                 .process(
-                    &self.state.poly_0__out[voice],
-                    &mut self.state.poly_0__to_gate_0__out[voice],
+                    &self.state.poly_0__out[lane],
+                    &mut self.state.poly_0__to_gate_0__out[lane],
                 );
-            self.poly_0__adsr_0[voice]
+            self.poly_0__adsr_0[lane]
                 .process(
                     &<kahuna_std::modules::adsr_envelope::AdsrEnvelope as kahuna_core::KahunaModule>::Inputs::new(
-                        self.state.poly_0__to_gate_0__out[voice],
+                        self.state.poly_0__to_gate_0__out[lane],
                         None,
                         None,
                         None,
                         None,
                     ),
                     &mut <kahuna_std::modules::adsr_envelope::AdsrEnvelope as kahuna_core::KahunaModule>::Outputs::new(
-                        &mut self
-                            .state
-                            .poly_0__adsr_0__envelope
-                            .voice_mut(voice)[..frames],
+                        &mut self.state.poly_0__adsr_0__envelope.lane_mut(lane)[..frames],
                     ),
                 );
             {
                 let out = &mut self
                     .state
                     .poly_0__multiply_0__out
-                    .voice_mut(voice)[..frames];
+                    .lane_mut(lane)[..frames];
                 for frame in 0..frames {
                     out[frame] = kahuna_std::value_operators::arithmetic::multiply(
-                        self.state.poly_0__sine_0__out.voice(voice)[frame],
-                        self.state.poly_0__adsr_0__envelope.voice(voice)[frame],
+                        self.state.poly_0__sine_0__out.lane(lane)[frame],
+                        self.state.poly_0__adsr_0__envelope.lane(lane)[frame],
                     );
                 }
             }
         }
         self.state.merge_0__out[..frames].fill(Default::default());
-        let gain = 1.0 / self.poly_0_voices as f32;
-        for voice in 0..self.poly_0_voices {
-            let voice_samples = self.state.poly_0__multiply_0__out.voice(voice);
+        let gain = 1.0 / self.poly_0_lanes as f32;
+        for lane in 0..self.poly_0_lanes {
+            let lane_samples = self.state.poly_0__multiply_0__out.lane(lane);
             for frame in 0..frames {
                 self.state.merge_0__out[frame] = Mix::add(
                     self.state.merge_0__out[frame],
-                    Mix::scale(voice_samples[frame], gain),
+                    Mix::scale(lane_samples[frame], gain),
                 );
             }
         }

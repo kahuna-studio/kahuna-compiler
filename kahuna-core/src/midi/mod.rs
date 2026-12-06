@@ -1,6 +1,5 @@
 use std::sync::{Arc, Mutex};
 
-pub mod polyphony;
 
 #[derive(Clone, Debug)]
 pub enum MidiEvent {

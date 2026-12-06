@@ -9,7 +9,7 @@ use crate::compilation_steps::patch_file_parser::patch_graph::{Edge, Node, Patch
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Domain {
   Mono,
-  Poly { path: Vec<String> },
+  Lanes { path: Vec<String> },
 }
 
 impl Domain {
@@ -18,14 +18,14 @@ impl Domain {
     if path.is_empty() {
       Domain::Mono
     } else {
-      Domain::Poly { path: path.to_vec() }
+      Domain::Lanes { path: path.to_vec() }
     }
   }
 
   pub fn path(&self) -> &[String] {
     match self {
       Domain::Mono => &[],
-      Domain::Poly { path } => path,
+      Domain::Lanes { path } => path,
     }
   }
 
@@ -89,9 +89,9 @@ pub struct AnalyzedNode {
 }
 
 #[derive(Debug, Clone)]
-pub struct PolyRegion {
+pub struct RegionLanes {
   pub id: String,
-  pub voices: usize,
+  pub lanes: usize,
 }
 
 /// Nodes in topological order, each with resolved ports and derived domain.
@@ -101,13 +101,13 @@ pub struct AnalyzedPatch {
 }
 
 impl AnalyzedPatch {
-  pub fn poly_regions(&self) -> Vec<PolyRegion> {
+  pub fn regions(&self) -> Vec<RegionLanes> {
     self.nodes
       .iter()
       .filter_map(|node| match &node.behavior {
-        Behavior::Region { lanes, .. } => Some(PolyRegion {
+        Behavior::Region { lanes, .. } => Some(RegionLanes {
           id: node.id.clone(),
-          voices: *lanes,
+          lanes: *lanes,
         }),
         _ => None,
       })
@@ -177,7 +177,7 @@ fn analyze_node(
 }
 
 /// A region inside another region is called once per outer lane with its part of every output. A signal
-/// output is a `PolyBuffer` that the region gets as a whole, so only regions outside of others can have one.
+/// output is a `LaneBuffer` that the region gets as a whole, so only regions outside of others can have one.
 fn ensure_lane_outputs_can_be_sliced(id: &str, behavior: &Behavior, run_domain: &Domain) -> Result<()> {
   let Behavior::Region { spec, .. } = behavior else { return Ok(()) };
   let outer = run_domain.innermost_region();
@@ -309,8 +309,8 @@ fn ensure_sources_are_readable(id: &str, enclosing: &[String], sources: &[Buffer
   };
   let other = unreadable.domain.innermost_region().unwrap_or_default();
   match enclosing.last() {
-    Some(region) => bail!("node '{id}' in region '{region}' reads the voices of region '{other}'"),
-    None => bail!("node '{id}' is fed by the voices of region '{other}', route it through a merge node of that region"),
+    Some(region) => bail!("node '{id}' in region '{region}' reads the lanes of region '{other}'"),
+    None => bail!("node '{id}' is fed by the lanes of region '{other}', route it through a merge node of that region"),
   }
 }
 

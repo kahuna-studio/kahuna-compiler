@@ -2,7 +2,7 @@
 
 #![allow(dead_code)]
 
-use kahuna_core::midi::polyphony::poly_buffer::PolyBuffer;
+use kahuna_core::lane_buffer::LaneBuffer;
 use kahuna_core::{KahunaRegion, ModuleEnv, PortDirection, StreamKind, ValueType};
 use kahuna_unit::kahuna_region;
 
@@ -25,11 +25,11 @@ impl Spread {
         Self { lanes }
     }
 
-    pub fn process(&mut self, width: f32, position: &mut [f32], tone: &mut PolyBuffer<f32>) {
+    pub fn process(&mut self, width: f32, position: &mut [f32], tone: &mut LaneBuffer<f32>) {
         for (lane, value) in position.iter_mut().enumerate() {
             *value = width * lane as f32;
         }
-        tone.voice_mut(0).fill(width);
+        tone.lane_mut(0).fill(width);
     }
 }
 

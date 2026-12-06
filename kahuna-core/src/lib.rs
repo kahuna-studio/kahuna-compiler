@@ -2,6 +2,7 @@ use std::marker::PhantomData;
 
 pub mod port_manifest;
 pub mod midi;
+pub mod lane_buffer;
 pub mod patch;
 pub mod io_nodes;
 pub mod mix;
@@ -183,7 +184,7 @@ pub trait KahunaConverter: Sized {
 /// `process(inputs.., outputs..)` takes the values directly, like a converter's:
 /// - an event output is `&mut [Vec<T>]`,
 /// - a parameter output is `&mut [T]`,
-/// - a signal output is `&mut PolyBuffer<T>`,
+/// - a signal output is `&mut LaneBuffer<T>`,
 ///
 /// each with one entry per lane.
 pub trait KahunaRegion: Sized {

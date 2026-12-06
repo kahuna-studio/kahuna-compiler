@@ -201,7 +201,7 @@ region.
 ports take what comes from outside, `#[output]` ports hold one value per lane. `init(env, lanes)` creates it, and
 `process(inputs.., outputs..)` runs once per block, outside the lanes, taking the input values directly like a
 converter does. An event output is `&mut [Vec<T>]`, a parameter output `&mut [T]` and a signal output
-`&mut PolyBuffer<T>`, each with one entry per lane. The inputs have no `default` and are not `Option`, since a region
+`&mut LaneBuffer<T>`, each with one entry per lane. The inputs have no `default` and are not `Option`, since a region
 without its input has nothing to distribute. The core knows no kind of region: `poly` is in `kahuna-std` and does
 what the voice allocator in the core did before, and `unison` gives each lane its place in a stack of identical
 voices. A library can ship others. The manifest lists a region with the kind `region`, and the catalog resolves `region` of a

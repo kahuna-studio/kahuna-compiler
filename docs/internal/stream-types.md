@@ -14,7 +14,7 @@ Kahuna has three kinds of streams that flow between module ports. All stream val
 
 | Stream type | State field | Producer receives | Consumer receives |
 |---|---|---|---|
-| Signal | `Vec<T>` / `PolyBuffer<T>` | `&mut [T]` | `&[T]` |
+| Signal | `Vec<T>` / `LaneBuffer<T>` | `&mut [T]` | `&[T]` |
 | Event | `Vec<T>` | `&mut Vec<T>` | `&[T]` |
 | Parameter | `T` / `Vec<T>` | `&mut T` | `T` |
 
