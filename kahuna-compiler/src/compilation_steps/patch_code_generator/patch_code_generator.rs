@@ -619,6 +619,48 @@ mod tests {
 }
 "#;
 
+  const UNISON_PATCH: &str = r#"
+{
+  "nodes": [
+    { "id": "unison_0", "kind": "region", "region": "kahuna-std/unison", "lanes": 3, "nodes": [
+      { "id": "detune_0", "kind": "operator", "unit": "kahuna-std/scale-offset" },
+      { "id": "sine_osc_0", "kind": "module", "unit": "kahuna-std/sine" },
+      { "id": "merge_0", "kind": "merge", "mode": "average" }
+    ] },
+    { "id": "audio_out_0", "kind": "interface", "interface": "audio_out" }
+  ],
+  "edges": [
+    { "from": "unison_0.position", "to": "detune_0.input" },
+    { "from": "detune_0.out", "to": "sine_osc_0.frequency" },
+    { "from": "sine_osc_0.out", "to": "merge_0.in" },
+    { "from": "merge_0.out", "to": "audio_out_0.in" }
+  ]
+}
+"#;
+
+  #[test]
+  fn a_unison_region_without_inputs_gives_every_lane_its_index_count_and_position() {
+    let graph: PatchGraph = UNISON_PATCH.parse().unwrap();
+    let source = generate_patch_source(&graph, std_catalog()).unwrap();
+
+    assert!(contains_code(&source, "unison_0: kahuna_std::regions::unison::Unison,"), "{source}");
+    assert!(contains_code(&source, "unison_0: <kahuna_std::regions::unison::Unison as KahunaRegion>::new(&env, unison_0_voices)"), "{source}");
+    assert!(
+      contains_code(
+        &source,
+        "self.unison_0.process(&mut self.state.unison_0__index, &mut self.state.unison_0__count, &mut self.state.unison_0__position);"
+      ),
+      "{source}"
+    );
+    assert!(
+      contains_code(
+        &source,
+        "self.state.unison_0__detune_0__out[voice] = kahuna_std::value_operators::arithmetic::scale_offset(self.state.unison_0__position[voice],"
+      ),
+      "{source}"
+    );
+  }
+
   #[test]
   fn generates_voice_loop_and_merge() {
     let graph: PatchGraph = SINE_PATCH.parse().unwrap();

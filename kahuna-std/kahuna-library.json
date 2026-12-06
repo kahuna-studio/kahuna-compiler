@@ -327,6 +327,34 @@
       ]
     },
     {
+      "id": "unison",
+      "kind": "region",
+      "rust_path": "regions::unison::Unison",
+      "ports": [
+        {
+          "direction": "output",
+          "name": "index",
+          "stream_type": "parameter",
+          "rate": "control",
+          "value_type": "f32"
+        },
+        {
+          "direction": "output",
+          "name": "count",
+          "stream_type": "parameter",
+          "rate": "control",
+          "value_type": "f32"
+        },
+        {
+          "direction": "output",
+          "name": "position",
+          "stream_type": "parameter",
+          "rate": "control",
+          "value_type": "f32"
+        }
+      ]
+    },
+    {
       "id": "multiply",
       "kind": "value-operator",
       "rust_path": "value_operators::arithmetic::multiply",

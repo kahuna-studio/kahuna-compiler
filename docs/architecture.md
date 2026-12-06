@@ -19,7 +19,7 @@ units are Rust code, declared with attribute macros, and patches are JSON.
 - **Value operator** — arithmetic on single values with no sense of time, e.g. multiply, add, clamp, crossfade.
   Written as a plain function; the compiler calls it once per sample, so it works on audio signals and
   parameters alike, depending on what is connected.
-- **Region** — a frame around part of a patch that runs once per lane, e.g. once per voice (`poly` in `kahuna-std`).
+- **Region** — a frame around part of a patch that runs once per lane, e.g. once per voice (`poly` and `unison` in `kahuna-std`).
   It has inputs from outside and outputs with one value per lane; the nodes inside run per lane. A library defines
   regions like modules.
 - **Merge** — the one way out of a region: it combines the lanes into one.
@@ -192,10 +192,16 @@ ports take what comes from outside, `#[output]` ports hold one value per lane. `
 converter does. An event output is `&mut [Vec<T>]`, a parameter output `&mut [T]` and a signal output
 `&mut PolyBuffer<T>`, each with one entry per lane. The inputs have no `default` and are not `Option`, since a region
 without its input has nothing to distribute. The core knows no kind of region: `poly` is in `kahuna-std` and does
-what the voice allocator in the core did before, and a library can ship others, such as a unison region that gives
-each lane its index. The manifest lists a region with the kind `region`, and the catalog resolves `region` of a
+what the voice allocator in the core did before, and `unison` gives each lane its place in a stack of identical
+voices. A library can ship others. The manifest lists a region with the kind `region`, and the catalog resolves `region` of a
 region node the way it resolves `unit` of a module; naming a unit of another kind there is an error, as is naming a
 region as a module.
+
+**Unison has no inputs.** `kahuna-std/unison` has the outputs `index` (0 to `count - 1`), `count` (the number of lanes,
+the same on every lane) and `position` (spread evenly from -1 on the first lane to 1 on the last, 0 for a single
+lane). The same sound runs on every lane because everything from outside reaches all lanes; what makes the lanes
+differ is what the nodes inside do with the position, such as `scale-offset` for a detune amount in front of an
+oscillator's frequency.
 
 **An enum is the simplest custom type.** A plain enum marked `#[kahuna_enum]` is the value type of parameter ports,
 e.g. `Parameter<Option<NoiseColor>>` on the `noise` unit. The macro adds `Debug`, `Clone`, `Copy`, `PartialEq`, `Eq`
