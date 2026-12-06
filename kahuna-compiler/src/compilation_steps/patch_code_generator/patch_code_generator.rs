@@ -1,6 +1,6 @@
 use crate::compilation_steps::patch_code_generator::analysis::{analyze, rust_name, AnalyzedNode, AnalyzedPatch, Behavior, BufferRef, Connection, Domain, MergeMode, ResolvedInput};
 use crate::compilation_steps::patch_code_generator::catalog::{Arity, CallStyle, UnitCatalog, UnitSpec, ValueKind};
-use eyre::{bail, eyre, Result, WrapErr};
+use eyre::{bail, ensure, eyre, Result, WrapErr};
 use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote};
 use crate::compilation_steps::patch_file_parser::patch_graph::PatchGraph;
@@ -322,53 +322,142 @@ fn emit_node_call(node: &AnalyzedNode) -> Result<TokenStream> {
   }
 }
 
-/// Sums the lanes of the region it is in, or averages them; the values can be of any type that implements `Mix`.
-/// Inside another region it does this for every lane of that region, with `lane` the lane of the outer region.
+/// What a merge reads and writes, and how many lanes of the region it combines.
+struct MergeFields {
+  lanes: Ident,
+  source: Ident,
+  output: Ident,
+  mode: MergeMode,
+  /// Whether the region it is in has another region around it. Then it combines the lanes for every lane
+  /// of that outer region, with `lane` the lane of the outer region.
+  inside_another_region: bool,
+}
+
+/// Combines the lanes of the region it is in. Signals and parameters are summed or averaged, and their
+/// values can be of any type that implements `Mix`. Events are put one after another, lane by lane.
 fn emit_merge(node: &AnalyzedNode, mode: MergeMode) -> Result<TokenStream> {
   let source = &only_connection(node)?.source;
   let Some((region, outer_path)) = source.domain.path().split_last() else {
     bail!("merge node '{}' is not fed by a region", node.id);
   };
+  let fields = MergeFields {
+    lanes: lanes_ident(region),
+    source: buffer_field(source),
+    output: buffer_field(only_output(node)?),
+    mode,
+    inside_another_region: !outer_path.is_empty(),
+  };
 
-  let voices = lanes_ident(region);
-  let source_field = buffer_field(source);
-  let output_field = buffer_field(only_output(node)?);
   // The values are combined with `Mix`; rustc reports a value type that does not implement it.
-  let contribution = match mode {
+  match source.kind {
+    ValueKind::Signal => Ok(emit_signal_merge(&fields)),
+    ValueKind::Parameter => Ok(emit_parameter_merge(&fields)),
+    ValueKind::Events => emit_event_merge(node, &fields),
+    ValueKind::Number => unreachable!("Number is a port kind, never the kind of a buffer"),
+  }
+}
+
+fn emit_signal_merge(fields: &MergeFields) -> TokenStream {
+  let MergeFields { lanes, source, output, .. } = fields;
+  let contribution = match fields.mode {
     MergeMode::Average => quote!(Mix::scale(lane_samples[frame], gain)),
     MergeMode::Sum => quote!(lane_samples[frame]),
   };
-  let gain = match mode {
-    MergeMode::Average => quote!(let gain = 1.0 / self.#voices as f32;),
-    MergeMode::Sum => quote!(),
-  };
+  let gain = gain_of(fields);
 
-  if outer_path.is_empty() {
-    return Ok(quote! {
-        self.state.#output_field[..frames].fill(Default::default());
+  if !fields.inside_another_region {
+    return quote! {
+        self.state.#output[..frames].fill(Default::default());
         #gain
-        for lane in 0..self.#voices {
-            let lane_samples = self.state.#source_field.lane(lane);
+        for lane in 0..self.#lanes {
+            let lane_samples = self.state.#source.lane(lane);
             for frame in 0..frames {
-                self.state.#output_field[frame] = Mix::add(self.state.#output_field[frame], #contribution);
+                self.state.#output[frame] = Mix::add(self.state.#output[frame], #contribution);
             }
+        }
+    };
+  }
+
+  quote! {
+        {
+            #gain
+            self.state.#output.lane_mut(lane)[..frames].fill(Default::default());
+            for inner in 0..self.#lanes {
+                let lane_samples = self.state.#source.lane(lane * self.#lanes + inner);
+                for frame in 0..frames {
+                    let mixed = Mix::add(self.state.#output.lane(lane)[frame], #contribution);
+                    self.state.#output.lane_mut(lane)[frame] = mixed;
+                }
+            }
+        }
+    }
+}
+
+fn emit_parameter_merge(fields: &MergeFields) -> TokenStream {
+  let MergeFields { lanes, source, output, .. } = fields;
+  let contribution = match fields.mode {
+    MergeMode::Average => quote!(Mix::scale(value, gain)),
+    MergeMode::Sum => quote!(value),
+  };
+  let gain = gain_of(fields);
+
+  if !fields.inside_another_region {
+    return quote! {
+        self.state.#output = Default::default();
+        #gain
+        for lane in 0..self.#lanes {
+            let value = self.state.#source[lane];
+            self.state.#output = Mix::add(self.state.#output, #contribution);
+        }
+    };
+  }
+
+  quote! {
+        {
+            #gain
+            self.state.#output[lane] = Default::default();
+            for inner in 0..self.#lanes {
+                let value = self.state.#source[lane * self.#lanes + inner];
+                self.state.#output[lane] = Mix::add(self.state.#output[lane], #contribution);
+            }
+        }
+    }
+}
+
+/// Events have no sum or average, they are collected: the events of the first lane, then those of the second.
+fn emit_event_merge(node: &AnalyzedNode, fields: &MergeFields) -> Result<TokenStream> {
+  let MergeFields { lanes, source, output, .. } = fields;
+  ensure!(
+    fields.mode == MergeMode::Sum,
+    "merge node '{}' joins events, which cannot be averaged: use the mode 'sum' to collect them",
+    node.id
+  );
+
+  if !fields.inside_another_region {
+    return Ok(quote! {
+        self.state.#output.clear();
+        for lane in 0..self.#lanes {
+            self.state.#output.extend(self.state.#source[lane].iter().cloned());
         }
     });
   }
 
   Ok(quote! {
         {
-            #gain
-            self.state.#output_field.lane_mut(lane)[..frames].fill(Default::default());
-            for inner in 0..self.#voices {
-                let lane_samples = self.state.#source_field.lane(lane * self.#voices + inner);
-                for frame in 0..frames {
-                    let mixed = Mix::add(self.state.#output_field.lane(lane)[frame], #contribution);
-                    self.state.#output_field.lane_mut(lane)[frame] = mixed;
-                }
+            self.state.#output[lane].clear();
+            for inner in 0..self.#lanes {
+                self.state.#output[lane].extend(self.state.#source[lane * self.#lanes + inner].iter().cloned());
             }
         }
     })
+}
+
+fn gain_of(fields: &MergeFields) -> TokenStream {
+  let lanes = &fields.lanes;
+  match fields.mode {
+    MergeMode::Average => quote!(let gain = 1.0 / self.#lanes as f32;),
+    MergeMode::Sum => quote!(),
+  }
 }
 
 fn emit_unit_call(node: &AnalyzedNode, spec: &UnitSpec) -> Result<TokenStream> {
@@ -745,6 +834,120 @@ mod tests {
   fn nested_source() -> String {
     let graph: PatchGraph = NESTED_PATCH.parse().unwrap();
     generate_patch_source(&graph, std_catalog()).unwrap()
+  }
+
+  /// The positions of the unison lanes are averaged into one parameter that sets the frequency of an oscillator.
+  const PARAMETER_MERGE_PATCH: &str = r#"
+{
+  "nodes": [
+    { "id": "unison_0", "kind": "region", "region": "kahuna-std/unison", "lanes": 3, "nodes": [
+      { "id": "merge_0", "kind": "merge", "mode": "average" }
+    ] },
+    { "id": "sine_osc_0", "kind": "module", "unit": "kahuna-std/sine" },
+    { "id": "audio_out_0", "kind": "interface", "interface": "audio_out" }
+  ],
+  "edges": [
+    { "from": "unison_0.position", "to": "merge_0.in" },
+    { "from": "merge_0.out", "to": "sine_osc_0.frequency" },
+    { "from": "sine_osc_0.out", "to": "audio_out_0.in" }
+  ]
+}
+"#;
+
+  /// The events of all voices are collected and turned into a frequency.
+  const EVENT_MERGE_PATCH: &str = r#"
+{
+  "nodes": [
+    { "id": "midi_in_0", "kind": "interface", "interface": "midi_in" },
+    { "id": "poly_0", "kind": "region", "region": "kahuna-std/poly", "lanes": 4, "nodes": [
+      { "id": "merge_0", "kind": "merge", "mode": "sum" }
+    ] },
+    { "id": "freq_conv_0", "kind": "converter", "unit": "kahuna-std/to-freq" },
+    { "id": "sine_osc_0", "kind": "module", "unit": "kahuna-std/sine" },
+    { "id": "audio_out_0", "kind": "interface", "interface": "audio_out" }
+  ],
+  "edges": [
+    { "from": "midi_in_0.midi_events", "to": "poly_0.midi_events" },
+    { "from": "poly_0.out", "to": "merge_0.in" },
+    { "from": "merge_0.out", "to": "freq_conv_0.midi_events" },
+    { "from": "freq_conv_0.out", "to": "sine_osc_0.frequency" },
+    { "from": "sine_osc_0.out", "to": "audio_out_0.in" }
+  ]
+}
+"#;
+
+  /// Inside every voice the unison positions are averaged into one parameter.
+  const NESTED_PARAMETER_MERGE_PATCH: &str = r#"
+{
+  "nodes": [
+    { "id": "midi_in_0", "kind": "interface", "interface": "midi_in" },
+    { "id": "poly_0", "kind": "region", "region": "kahuna-std/poly", "lanes": 4, "nodes": [
+      { "id": "freq_conv_0", "kind": "converter", "unit": "kahuna-std/to-freq" },
+      { "id": "unison_0", "kind": "region", "region": "kahuna-std/unison", "lanes": 3, "nodes": [
+        { "id": "merge_inner_0", "kind": "merge", "mode": "average" }
+      ] },
+      { "id": "add_0", "kind": "operator", "unit": "kahuna-std/add" },
+      { "id": "sine_osc_0", "kind": "module", "unit": "kahuna-std/sine" },
+      { "id": "merge_0", "kind": "merge", "mode": "average" }
+    ] },
+    { "id": "audio_out_0", "kind": "interface", "interface": "audio_out" }
+  ],
+  "edges": [
+    { "from": "midi_in_0.midi_events", "to": "poly_0.midi_events" },
+    { "from": "poly_0.out", "to": "freq_conv_0.midi_events" },
+    { "from": "unison_0.position", "to": "merge_inner_0.in" },
+    { "from": "freq_conv_0.out", "to": "add_0.in[0]" },
+    { "from": "merge_inner_0.out", "to": "add_0.in[1]" },
+    { "from": "add_0.out", "to": "sine_osc_0.frequency" },
+    { "from": "sine_osc_0.out", "to": "merge_0.in" },
+    { "from": "merge_0.out", "to": "audio_out_0.in" }
+  ]
+}
+"#;
+
+  fn source_of(json: &str) -> String {
+    let graph: PatchGraph = json.parse().unwrap();
+    generate_patch_source(&graph, std_catalog()).unwrap()
+  }
+
+  #[test]
+  fn a_merge_averages_the_parameters_of_the_lanes() {
+    let source = source_of(PARAMETER_MERGE_PATCH);
+
+    assert!(contains_code(&source, "merge_0__out: kahuna_std::regions::unison::UnisonPositionValue,"), "{source}");
+    assert!(contains_code(&source, "self.state.merge_0__out = Default::default();"), "{source}");
+    assert!(contains_code(&source, "let value = self.state.unison_0__position[lane];"), "{source}");
+    assert!(contains_code(&source, "self.state.merge_0__out = Mix::add(self.state.merge_0__out, Mix::scale(value, gain));"), "{source}");
+  }
+
+  #[test]
+  fn a_merge_collects_the_events_of_the_lanes() {
+    let source = source_of(EVENT_MERGE_PATCH);
+
+    assert!(contains_code(&source, "self.state.merge_0__out.clear();"), "{source}");
+    assert!(contains_code(&source, "self.state.merge_0__out.extend(self.state.poly_0__out[lane].iter().cloned());"), "{source}");
+  }
+
+  #[test]
+  fn events_cannot_be_averaged() {
+    let json = EVENT_MERGE_PATCH.replace(r#""mode": "sum""#, r#""mode": "average""#);
+
+    assert!(region_error_with_std(&json).contains("merge node 'merge_0' joins events, which cannot be averaged"));
+  }
+
+  #[test]
+  fn a_merge_inside_another_region_combines_parameters_for_every_outer_lane() {
+    let source = source_of(NESTED_PARAMETER_MERGE_PATCH);
+
+    assert!(contains_code(&source, "poly_0__merge_inner_0__out: vec![Default::default(); poly_0_lanes],"), "{source}");
+    assert!(contains_code(&source, "let value = self.state.unison_0__position[lane * self.unison_0_lanes + inner];"), "{source}");
+    assert!(
+      contains_code(
+        &source,
+        "self.state.poly_0__merge_inner_0__out[lane] = Mix::add(self.state.poly_0__merge_inner_0__out[lane], Mix::scale(value, gain));"
+      ),
+      "{source}"
+    );
   }
 
   #[test]
@@ -1378,7 +1581,7 @@ mod tests {
   }
 
   #[test]
-  fn rejects_a_merge_fed_by_a_parameter() {
+  fn what_a_merge_provides_is_of_the_kind_and_type_of_what_it_merges() {
     let json = r#"
 {
   "nodes": [
@@ -1401,7 +1604,7 @@ mod tests {
     let error = generate(json).unwrap_err();
 
     assert!(
-      format!("{error:#}").contains("expected Signal of Color, but 'midi_color_0.out' provides Parameter of Color"),
+      format!("{error:#}").contains("expected Signal of f32, but 'merge_0.out' provides Parameter of Color"),
       "{error:#}"
     );
   }

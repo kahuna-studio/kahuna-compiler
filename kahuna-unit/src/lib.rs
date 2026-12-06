@@ -52,6 +52,13 @@ pub fn kahuna_value_operator(attribute: TokenStream, item: TokenStream) -> Token
 /// Marks an enum as the value type of parameter ports, e.g. `Parameter<Option<NoiseColor>>`.
 /// The enum gets `Debug`, `Clone`, `Copy`, `PartialEq` and `Eq`, and `Default`, which is its first
 /// variant: a parameter or signal starts out with the default of its value type.
+/// Lets a struct be combined by a `merge` node: the fields are added and scaled one by one, so every field
+/// must be `Mix` itself. The struct also needs `Clone`, `Copy` and `Default`, which `Mix` builds on.
+#[proc_macro_derive(Mix)]
+pub fn derive_mix(item: TokenStream) -> TokenStream {
+    expand_mix(item.into()).unwrap_or_else(syn::Error::into_compile_error).into()
+}
+
 #[proc_macro_attribute]
 pub fn kahuna_enum(attribute: TokenStream, item: TokenStream) -> TokenStream {
     match expand_enum(attribute.into(), item.into()) {
@@ -210,6 +217,57 @@ fn expand_region(attribute: proc_macro2::TokenStream, item: proc_macro2::TokenSt
             }
         }
     })
+}
+
+fn expand_mix(item: proc_macro2::TokenStream) -> syn::Result<proc_macro2::TokenStream> {
+    let input: DeriveInput = syn::parse2(item)?;
+    let syn::Data::Struct(data) = &input.data else {
+        return Err(syn::Error::new(input.ident.span(), "Mix can be derived for structs only: a struct is combined field by field"));
+    };
+
+    let name = &input.ident;
+    let (impl_generics, type_generics, where_clause) = input.generics.split_for_impl();
+    let add = combine_fields(&data.fields, |member| quote!(self.#member), |member| quote!(other.#member), |mine, other| quote!(kahuna_core::Mix::add(#mine, #other)));
+    let scale = combine_fields(&data.fields, |member| quote!(self.#member), |_| quote!(factor), |mine, factor| quote!(kahuna_core::Mix::scale(#mine, #factor)));
+
+    Ok(quote! {
+        impl #impl_generics kahuna_core::Mix for #name #type_generics #where_clause {
+            #[inline]
+            fn add(self, other: Self) -> Self {
+                #add
+            }
+
+            #[inline]
+            fn scale(self, factor: f32) -> Self {
+                #scale
+            }
+        }
+    })
+}
+
+/// Builds `Self { .. }` or `Self(..)` with every field replaced by `combine(own field, argument)`.
+/// An error in a field that is not `Mix` points at the type of that field.
+fn combine_fields(
+    fields: &syn::Fields,
+    own: impl Fn(&syn::Member) -> proc_macro2::TokenStream,
+    argument: impl Fn(&syn::Member) -> proc_macro2::TokenStream,
+    combine: impl Fn(proc_macro2::TokenStream, proc_macro2::TokenStream) -> proc_macro2::TokenStream,
+) -> proc_macro2::TokenStream {
+    let combined = fields.iter().enumerate().map(|(index, field)| {
+        let member = field.ident.clone().map_or_else(|| syn::Member::Unnamed(index.into()), syn::Member::Named);
+        let value = combine(own(&member), argument(&member));
+        let spanned = quote_spanned!(field.ty.span() => #value);
+        match &field.ident {
+            Some(name) => quote!(#name: #spanned),
+            None => spanned,
+        }
+    });
+
+    match fields {
+        syn::Fields::Named(_) => quote!(Self { #(#combined),* }),
+        syn::Fields::Unnamed(_) => quote!(Self(#(#combined),*)),
+        syn::Fields::Unit => quote!(Self),
+    }
 }
 
 fn expand_enum(attribute: proc_macro2::TokenStream, item: proc_macro2::TokenStream) -> syn::Result<proc_macro2::TokenStream> {

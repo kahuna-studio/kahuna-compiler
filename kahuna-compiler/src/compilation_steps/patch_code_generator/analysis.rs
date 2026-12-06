@@ -245,8 +245,9 @@ fn unit_kind_name(call_style: &CallStyle) -> &'static str {
   }
 }
 
-/// A merge has the type of the signal it merges, which the generated code combines with `Mix`.
-/// Without a connection it has none yet; the missing connection is reported when the inputs are resolved.
+/// A merge has the kind and the type of what it merges: signals and parameters are combined with `Mix`,
+/// events are put one after another. Without a connection it has none yet; the missing connection is
+/// reported when the inputs are resolved.
 fn port_specs(behavior: &Behavior, sources: &[BufferRef]) -> (Vec<PortSpec>, Vec<PortSpec>) {
   match behavior {
     Behavior::MidiIn => (
@@ -257,9 +258,10 @@ fn port_specs(behavior: &Behavior, sources: &[BufferRef]) -> (Vec<PortSpec>, Vec
     Behavior::Region { spec, .. } | Behavior::Unit { spec } => (spec.inputs.clone(), spec.outputs.clone()),
     Behavior::Merge { .. } => {
       let merged = sources.first().map_or_else(ValueType::f32, |source| source.value_type.clone());
+      let kind = sources.first().map_or(ValueKind::Signal, |source| source.kind);
       (
-        vec![PortSpec::required("in", ValueKind::Signal, merged.clone())],
-        vec![PortSpec::required("out", ValueKind::Signal, merged)],
+        vec![PortSpec::required("in", kind, merged.clone())],
+        vec![PortSpec::required("out", kind, merged)],
       )
     }
   }
