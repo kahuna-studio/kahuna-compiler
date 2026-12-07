@@ -1,0 +1,388 @@
+{
+  "nodes": [
+    {
+      "id": "midi_in_0",
+      "kind": "interface",
+      "interface": "midi_in"
+    },
+    {
+      "id": "voices_0",
+      "kind": "region",
+      "region": "kahuna-std/poly",
+      "lanes": 4,
+      "nodes": [
+        {
+          "id": "freq_0",
+          "kind": "converter",
+          "unit": "kahuna-std/to-freq"
+        },
+        {
+          "id": "gate_0",
+          "kind": "converter",
+          "unit": "kahuna-std/to-gate"
+        },
+        {
+          "id": "one_0",
+          "kind": "operator",
+          "unit": "kahuna-std/clamp"
+        },
+        {
+          "id": "rate_10_0",
+          "kind": "operator",
+          "unit": "kahuna-std/add"
+        },
+        {
+          "id": "amp_env_0",
+          "kind": "module",
+          "unit": "kahuna-std/adsr"
+        },
+        {
+          "id": "bite_env_0",
+          "kind": "module",
+          "unit": "kahuna-std/adsr"
+        },
+        {
+          "id": "sweep_lfo_0",
+          "kind": "module",
+          "unit": "kahuna-std/triangle"
+        },
+        {
+          "id": "gate_lfo_0",
+          "kind": "module",
+          "unit": "kahuna-std/square"
+        },
+        {
+          "id": "morph_position_0",
+          "kind": "operator",
+          "unit": "kahuna-std/crossfade"
+        },
+        {
+          "id": "stack_0",
+          "kind": "region",
+          "region": "kahuna-std/unison",
+          "lanes": 7,
+          "nodes": [
+            {
+              "id": "saw_pitch_0",
+              "kind": "operator",
+              "unit": "kahuna-std/add"
+            },
+            {
+              "id": "square_pitch_0",
+              "kind": "operator",
+              "unit": "kahuna-std/add"
+            },
+            {
+              "id": "octave_pitch_0",
+              "kind": "operator",
+              "unit": "kahuna-std/add"
+            },
+            {
+              "id": "saw_0",
+              "kind": "module",
+              "unit": "kahuna-std/saw"
+            },
+            {
+              "id": "square_0",
+              "kind": "module",
+              "unit": "kahuna-std/square"
+            },
+            {
+              "id": "octave_saw_0",
+              "kind": "module",
+              "unit": "kahuna-std/saw"
+            },
+            {
+              "id": "body_0",
+              "kind": "operator",
+              "unit": "kahuna-std/crossfade"
+            },
+            {
+              "id": "octave_gated_0",
+              "kind": "operator",
+              "unit": "kahuna-std/multiply"
+            },
+            {
+              "id": "octave_0",
+              "kind": "operator",
+              "unit": "kahuna-std/crossfade"
+            },
+            {
+              "id": "layers_0",
+              "kind": "operator",
+              "unit": "kahuna-std/add"
+            },
+            {
+              "id": "stack_merge_0",
+              "kind": "merge",
+              "mode": "average"
+            }
+          ]
+        },
+        {
+          "id": "cutoff_0",
+          "kind": "operator",
+          "unit": "kahuna-std/add"
+        },
+        {
+          "id": "filter_0",
+          "kind": "module",
+          "unit": "kahuna-std/filter"
+        },
+        {
+          "id": "vca_0",
+          "kind": "operator",
+          "unit": "kahuna-std/multiply"
+        },
+        {
+          "id": "voices_merge_0",
+          "kind": "merge",
+          "mode": "average"
+        }
+      ]
+    },
+    {
+      "id": "audio_out_0",
+      "kind": "interface",
+      "interface": "audio_out"
+    }
+  ],
+  "edges": [
+    {
+      "from": "midi_in_0.midi_events",
+      "to": "voices_0.midi_events"
+    },
+    {
+      "from": "voices_0.out",
+      "to": "freq_0.midi_events"
+    },
+    {
+      "from": "voices_0.out",
+      "to": "gate_0.midi_events"
+    },
+    {
+      "from": "freq_0.out",
+      "to": "one_0.input"
+    },
+    {
+      "from": "one_0.out",
+      "to": "rate_10_0.in[0]"
+    },
+    {
+      "from": "one_0.out",
+      "to": "rate_10_0.in[1]"
+    },
+    {
+      "from": "one_0.out",
+      "to": "rate_10_0.in[2]"
+    },
+    {
+      "from": "one_0.out",
+      "to": "rate_10_0.in[3]"
+    },
+    {
+      "from": "one_0.out",
+      "to": "rate_10_0.in[4]"
+    },
+    {
+      "from": "one_0.out",
+      "to": "rate_10_0.in[5]"
+    },
+    {
+      "from": "one_0.out",
+      "to": "rate_10_0.in[6]"
+    },
+    {
+      "from": "one_0.out",
+      "to": "rate_10_0.in[7]"
+    },
+    {
+      "from": "one_0.out",
+      "to": "rate_10_0.in[8]"
+    },
+    {
+      "from": "one_0.out",
+      "to": "rate_10_0.in[9]"
+    },
+    {
+      "from": "gate_0.out",
+      "to": "amp_env_0.gate"
+    },
+    {
+      "from": "gate_0.out",
+      "to": "bite_env_0.gate"
+    },
+    {
+      "from": "one_0.out",
+      "to": "bite_env_0.decay"
+    },
+    {
+      "from": "one_0.out",
+      "to": "bite_env_0.release"
+    },
+    {
+      "from": "one_0.out",
+      "to": "sweep_lfo_0.frequency"
+    },
+    {
+      "from": "rate_10_0.out",
+      "to": "gate_lfo_0.frequency"
+    },
+    {
+      "from": "sweep_lfo_0.out",
+      "to": "morph_position_0.a"
+    },
+    {
+      "from": "bite_env_0.envelope",
+      "to": "morph_position_0.b"
+    },
+    {
+      "from": "freq_0.out",
+      "to": "saw_pitch_0.in[0]"
+    },
+    {
+      "from": "stack_0.position",
+      "to": "saw_pitch_0.in[1]"
+    },
+    {
+      "from": "stack_0.position",
+      "to": "saw_pitch_0.in[2]"
+    },
+    {
+      "from": "stack_0.position",
+      "to": "saw_pitch_0.in[3]"
+    },
+    {
+      "from": "freq_0.out",
+      "to": "square_pitch_0.in[0]"
+    },
+    {
+      "from": "stack_0.position",
+      "to": "square_pitch_0.in[1]"
+    },
+    {
+      "from": "freq_0.out",
+      "to": "octave_pitch_0.in[0]"
+    },
+    {
+      "from": "freq_0.out",
+      "to": "octave_pitch_0.in[1]"
+    },
+    {
+      "from": "stack_0.position",
+      "to": "octave_pitch_0.in[2]"
+    },
+    {
+      "from": "stack_0.position",
+      "to": "octave_pitch_0.in[3]"
+    },
+    {
+      "from": "stack_0.position",
+      "to": "octave_pitch_0.in[4]"
+    },
+    {
+      "from": "stack_0.position",
+      "to": "octave_pitch_0.in[5]"
+    },
+    {
+      "from": "saw_pitch_0.out",
+      "to": "saw_0.frequency"
+    },
+    {
+      "from": "square_pitch_0.out",
+      "to": "square_0.frequency"
+    },
+    {
+      "from": "octave_pitch_0.out",
+      "to": "octave_saw_0.frequency"
+    },
+    {
+      "from": "saw_0.out",
+      "to": "body_0.a"
+    },
+    {
+      "from": "square_0.out",
+      "to": "body_0.b"
+    },
+    {
+      "from": "morph_position_0.out",
+      "to": "body_0.position"
+    },
+    {
+      "from": "octave_saw_0.out",
+      "to": "octave_gated_0.in[0]"
+    },
+    {
+      "from": "gate_lfo_0.out",
+      "to": "octave_gated_0.in[1]"
+    },
+    {
+      "from": "octave_saw_0.out",
+      "to": "octave_0.a"
+    },
+    {
+      "from": "octave_gated_0.out",
+      "to": "octave_0.b"
+    },
+    {
+      "from": "body_0.out",
+      "to": "layers_0.in[0]"
+    },
+    {
+      "from": "octave_0.out",
+      "to": "layers_0.in[1]"
+    },
+    {
+      "from": "layers_0.out",
+      "to": "stack_merge_0.in"
+    },
+    {
+      "from": "freq_0.out",
+      "to": "cutoff_0.in[0]"
+    },
+    {
+      "from": "freq_0.out",
+      "to": "cutoff_0.in[1]"
+    },
+    {
+      "from": "freq_0.out",
+      "to": "cutoff_0.in[2]"
+    },
+    {
+      "from": "freq_0.out",
+      "to": "cutoff_0.in[3]"
+    },
+    {
+      "from": "freq_0.out",
+      "to": "cutoff_0.in[4]"
+    },
+    {
+      "from": "freq_0.out",
+      "to": "cutoff_0.in[5]"
+    },
+    {
+      "from": "stack_merge_0.out",
+      "to": "filter_0.input"
+    },
+    {
+      "from": "cutoff_0.out",
+      "to": "filter_0.low_pass_cutoff"
+    },
+    {
+      "from": "filter_0.out",
+      "to": "vca_0.in[0]"
+    },
+    {
+      "from": "amp_env_0.envelope",
+      "to": "vca_0.in[1]"
+    },
+    {
+      "from": "vca_0.out",
+      "to": "voices_merge_0.in"
+    },
+    {
+      "from": "voices_merge_0.out",
+      "to": "audio_out_0.in"
+    }
+  ]
+}

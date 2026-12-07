@@ -44,6 +44,27 @@
       ]
     },
     {
+      "id": "to-velocity",
+      "kind": "converter",
+      "rust_path": "converters::midi_event_to_velocity_parameter::MidiEventToVelocityParameter",
+      "ports": [
+        {
+          "direction": "input",
+          "name": "midi_events",
+          "stream_type": "event",
+          "value_type": "MidiEvent",
+          "required": false
+        },
+        {
+          "direction": "output",
+          "name": "out",
+          "stream_type": "parameter",
+          "rate": "control",
+          "value_type": "f32"
+        }
+      ]
+    },
+    {
       "id": "adsr",
       "kind": "module",
       "rust_path": "modules::adsr_envelope::AdsrEnvelope",

@@ -69,7 +69,7 @@ my-synth/
 ```
 
 The patch wires together units: modules (oscillators, envelopes, filters), converters (a MIDI event stream into a
-frequency) and value operators (multiply, mix, scale).
+frequency, a gate or the velocity of the last note) and value operators (multiply, mix, scale).
 
 ```
 kahuna-compiler build my-synth/
@@ -94,6 +94,40 @@ the repository; without it they go to `.kahuna/` in the instrument directory. Th
 dependencies and takes a few minutes. When it is done, `build` prints where the executable is
 (`/tmp/golden-synth/bin/golden-synth`) and how to run it. Connect a MIDI keyboard before you start it: the
 instrument is silent until you play, and a key press sounds a sine with an envelope. Press Enter to quit.
+
+A bigger example is `examples/nebula-stack`: a six-voice polyphonic synth (`kahuna-std/poly`) in which every voice runs
+a five-voice unison stack (`kahuna-std/unison`) of detuned saw and square oscillators. An LFO and an envelope morph
+between the two waveforms, a second envelope shapes the amplitude, a key-tracked low-pass filter sits behind the stack
+and a 3 Hz LFO adds a tremolo. Build it the same way:
+
+```
+cargo run -p kahuna-compiler -- build examples/nebula-stack --output-dir /tmp/nebula-stack
+/tmp/nebula-stack/bin/nebula-stack
+```
+
+`examples/event-horizon` is a psytrance lead: four voices, each a seven-voice unison stack with three layers (a saw, a
+square and a saw one octave up). The octave layer is chopped by a 10 Hz square-wave gate, which gives the rolling top
+end; a slow LFO and a short "bite" envelope morph the body between saw and square. The filter follows the key. The gate
+rate is fixed at 10 Hz (16th notes at 150 BPM), as patches have no tempo input yet.
+
+```
+cargo run -p kahuna-compiler -- build examples/event-horizon --output-dir /tmp/event-horizon
+/tmp/event-horizon/bin/event-horizon
+```
+
+`examples/aurora-veil` is a pad: six voices with a five-voice unison stack of a saw, a square and two triangle layers
+(a fifth and an octave above) plus a sine one octave below. Slow LFOs (0.25 and 0.125 Hz) and a four-second swell
+envelope morph the layers into each other, with a two-second attack and a three-second release. The velocity of the
+played note (`kahuna-std/to-velocity`, 0 to 1) scales the level, opens the filter and shifts the mix towards the upper
+layers.
+
+```
+cargo run -p kahuna-compiler -- build examples/aurora-veil --output-dir /tmp/aurora-veil
+/tmp/aurora-veil/bin/aurora-veil
+```
+
+`cargo test` generates the crate of every instrument in `examples/`, so an example that no longer compiles fails the
+tests.
 
 `kahuna-compiler --help` lists the other commands: `watch` and `manifest`, which writes the manifest of a unit
 library.
