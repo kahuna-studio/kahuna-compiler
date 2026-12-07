@@ -7,3 +7,4 @@ edition = "2024"
 kahuna-core = { path = "../kahuna-core" }
 cpal = "0.18.2"
 midir = "0.11.0"
+crossterm = "0.29.0"

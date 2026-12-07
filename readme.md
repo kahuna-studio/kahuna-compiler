@@ -18,8 +18,9 @@ What works today:
   voice regions, and a `main.rs` that runs it with MIDI input and audio output. `build` then runs
   `cargo build --release` on the crate and copies the standalone executable to `.kahuna/bin/<name>`. An instrument
   without a `.gitignore` gets one that ignores `.kahuna/`.
-- **Standalone runtime.** The executable starts on the default audio output and MIDI input and plays what the MIDI
-  keyboard sends, until you press Enter. It adapts to the device: sample rate, channel count (mono, stereo or more)
+- **Standalone runtime.** The executable asks on the command line which audio output and MIDI input to use (Enter
+  takes the default; with a single device, or without a terminal, it does not ask) and plays what the MIDI keyboard
+  sends. Space plays a few demo notes, so an instrument can be heard without a keyboard, and Enter quits. It adapts to the device: sample rate, channel count (mono, stereo or more)
   and buffer size, and it prints what it runs on to stderr. Without an audio device, or with an unsupported one, it
   exits with a one-line error and status 1 instead of a panic. Without a MIDI device it starts anyway and says that
   it is silent until one is connected and the instrument is restarted.
@@ -92,8 +93,9 @@ cargo run -p kahuna-compiler -- build kahuna-compiler/tests/fixtures/instruments
 The golden synth is a polyphonic sine oscillator with a gate envelope. `--output-dir` keeps the generated files out of
 the repository; without it they go to `.kahuna/` in the instrument directory. The first build compiles all
 dependencies and takes a few minutes. When it is done, `build` prints where the executable is
-(`/tmp/golden-synth/bin/golden-synth`) and how to run it. Connect a MIDI keyboard before you start it: the
-instrument is silent until you play, and a key press sounds a sine with an envelope. Press Enter to quit.
+(`/tmp/golden-synth/bin/golden-synth`) and how to run it. The executable first asks which audio output and
+MIDI input to use. Then press Space to hear a few demo notes (an arpeggio and a chord) or play on a connected MIDI
+keyboard: a key press sounds a sine with an envelope. Press Enter to quit.
 
 A bigger example is `examples/nebula-stack`: a six-voice polyphonic synth (`kahuna-std/poly`) in which every voice runs
 a five-voice unison stack (`kahuna-std/unison`) of detuned saw and square oscillators. An LFO and an envelope morph

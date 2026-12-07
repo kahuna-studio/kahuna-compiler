@@ -18,6 +18,12 @@ pub fn list_outputs() -> Result<Vec<String>, RuntimeError> {
   Ok(devices.into_iter().map(|(name, _)| name).collect())
 }
 
+/// The name of the system's default audio output device, if there is one.
+pub(crate) fn default_output_name() -> Option<String> {
+  let device = cpal::default_host().default_output_device()?;
+  device_name(&device).ok()
+}
+
 /// Finds the requested output device, or the system default, and decides the stream settings:
 /// the device's default format, with a fixed buffer size where the device supports it.
 pub(crate) fn output_settings(requested: Option<&str>, max_buffer_size: usize) -> Result<OutputSettings, RuntimeError> {

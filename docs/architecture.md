@@ -250,8 +250,13 @@ that a host other than the generated `main.rs` can use it later:
   rate and starts playing. It returns a `RunningInstrument`; dropping it stops audio and MIDI. `RuntimeConfig`
   selects the audio output and the MIDI input by exact device name, `None` is the system default.
   `list_audio_outputs()` and `list_midi_inputs()` return the names to choose from.
-- `run_standalone(max_buffer_size, build_patch)` is what the generated `main.rs` calls: `start` with the default
-  config, then wait for one line on stdin (Enter, or a closed stdin) and stop.
+- `run_standalone(max_buffer_size, build_patch)` is what the generated `main.rs` calls. On a terminal it lists the
+  audio outputs and MIDI inputs and asks for a number for each (Enter takes the default: the system's default audio
+  output and the first MIDI port; a list with fewer than two entries is not asked). Without a terminal it uses the
+  default devices. It then calls `start` and waits for the keys: on a terminal Space calls
+  `RunningInstrument::play_demo()` (an arpeggio and a chord, sent through the MIDI queue like a keyboard) and
+  Enter, Esc, `q` or Ctrl-C quit; without a terminal, or if the terminal cannot be switched to raw mode, one line on
+  stdin (or a closed stdin) quits.
 
 All failures are a `RuntimeError` with a message for the user (`No audio output device found`,
 `Audio output device 'X' not found. Available: A, B`, a sample format other than f32, errors of cpal and midir). The

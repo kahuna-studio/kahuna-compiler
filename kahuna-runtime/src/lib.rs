@@ -1,21 +1,26 @@
 //! Runs a compiled instrument on the audio output and MIDI input of the system.
 //!
 //! Two layers: `start` opens the devices and returns a `RunningInstrument` that plays until it is
-//! dropped. `run_standalone` is what the generated `main.rs` of an instrument calls: it starts with
-//! the system's default devices and plays until the user presses Enter. A host such as the Studio
-//! can use `start` and the device lists directly.
+//! dropped. `run_standalone` is what the generated `main.rs` of an instrument calls: it asks on the
+//! command line which devices to use, plays until the user presses Enter and plays a few demo notes
+//! on Space. A host such as the Studio can use `start` and the device lists directly.
 
 mod audio;
+mod demo;
 mod error;
 pub mod io_nodes;
 pub mod midi;
+mod selection;
+mod standalone;
 
 pub use error::RuntimeError;
 
 use crate::io_nodes::{AudioBuffer, AudioBufferData, CpalIoNodeFactory};
 use cpal::traits::{DeviceTrait, StreamTrait};
 use kahuna_core::io_nodes::IoNodeFactory;
+use kahuna_core::midi::MidiQueue;
 use kahuna_core::patch::KahunaPatch;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 /// Which devices an instrument runs on. `None` is the system default, a name selects the device
@@ -30,17 +35,30 @@ pub struct RuntimeConfig {
 pub struct RunningInstrument {
   _stream: cpal::Stream,
   _midi_connection: Option<midir::MidiInputConnection<()>>,
+  midi_queue: MidiQueue,
+  demo_playing: Arc<AtomicBool>,
 }
 
-/// Plays the instrument on the default devices until the user presses Enter, or stdin is closed.
+impl RunningInstrument {
+  /// Plays a few notes (an arpeggio and a chord) on the instrument, so that it can be heard without a
+  /// MIDI device. Does nothing while the previous demo is still playing.
+  pub fn play_demo(&self) {
+    demo::play(Arc::clone(&self.midi_queue), &self.demo_playing);
+  }
+}
+
+/// Asks which audio output and MIDI input to use (where there is a choice and a terminal), plays the
+/// instrument on them and keeps it playing until the user quits: Space plays a few demo notes, Enter
+/// quits. Without a terminal it uses the default devices and quits on a line on stdin, or when stdin
+/// is closed.
 pub fn run_standalone<P, F>(max_buffer_size: usize, build_patch: F) -> Result<(), RuntimeError>
 where
   P: KahunaPatch + Send + 'static,
   F: FnOnce(u32, usize, &dyn IoNodeFactory) -> P,
 {
-  let running_instrument = start(&RuntimeConfig::default(), max_buffer_size, build_patch)?;
-  eprintln!("[Kahuna] Running. Press Enter to quit.");
-  wait_for_enter();
+  let config = standalone::choose_devices()?;
+  let running_instrument = start(&config, max_buffer_size, build_patch)?;
+  standalone::run_until_quit(&running_instrument);
   drop(running_instrument);
   Ok(())
 }
@@ -61,11 +79,16 @@ where
   let midi_queue = Arc::new(Mutex::new(Vec::new()));
   let midi_connection = midi::start_midi(Arc::clone(&midi_queue), config.midi_input.as_deref())?;
   let audio_buffer: AudioBuffer = Arc::new(Mutex::new(AudioBufferData::default()));
-  let factory = CpalIoNodeFactory { midi_queue, audio_buffer: Arc::clone(&audio_buffer) };
+  let factory = CpalIoNodeFactory { midi_queue: Arc::clone(&midi_queue), audio_buffer: Arc::clone(&audio_buffer) };
   let patch = build_patch(output.stream_config.sample_rate, max_buffer_size, &factory);
 
   let stream = start_stream(&output, patch, audio_buffer, max_buffer_size)?;
-  Ok(RunningInstrument { _stream: stream, _midi_connection: midi_connection })
+  Ok(RunningInstrument {
+    _stream: stream,
+    _midi_connection: midi_connection,
+    midi_queue,
+    demo_playing: Arc::new(AtomicBool::new(false)),
+  })
 }
 
 /// The names of the audio output devices that are available now.
@@ -103,9 +126,4 @@ where
     .play()
     .map_err(|error| RuntimeError::Audio(format!("Cannot start the audio stream on '{}': {error}", output.device_name)))?;
   Ok(stream)
-}
-
-fn wait_for_enter() {
-  let mut line = String::new();
-  std::io::stdin().read_line(&mut line).ok();
 }
