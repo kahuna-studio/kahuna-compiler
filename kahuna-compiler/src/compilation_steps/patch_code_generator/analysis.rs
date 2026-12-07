@@ -152,7 +152,6 @@ fn analyze_node(
 
   let (run_domain, output_domain) = derive_domains(placed, &sources)?;
   let behavior = behavior_of(node, catalog)?;
-  ensure_lane_outputs_can_be_sliced(node.id(), &behavior, &run_domain)?;
   let (input_ports, output_ports) = port_specs(&behavior, &sources);
 
   let inputs = resolve_inputs(node.id(), &input_ports, &wired)?;
@@ -174,20 +173,6 @@ fn analyze_node(
     inputs,
     outputs,
   })
-}
-
-/// A region inside another region is called once per outer lane with its part of every output. A signal
-/// output is a `LaneBuffer` that the region gets as a whole, so only regions outside of others can have one.
-fn ensure_lane_outputs_can_be_sliced(id: &str, behavior: &Behavior, run_domain: &Domain) -> Result<()> {
-  let Behavior::Region { spec, .. } = behavior else { return Ok(()) };
-  let outer = run_domain.innermost_region();
-  match (outer, spec.outputs.iter().find(|output| output.kind == ValueKind::Signal)) {
-    (Some(outer), Some(signal)) => bail!(
-      "region '{id}' in region '{outer}' has the signal output '{}', which only a region outside of others can have yet",
-      signal.name
-    ),
-    _ => Ok(()),
-  }
 }
 
 fn behavior_of(node: &Node, catalog: &dyn UnitCatalog) -> Result<Behavior> {

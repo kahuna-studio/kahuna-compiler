@@ -2,7 +2,7 @@
 
 #![allow(dead_code)]
 
-use kahuna_core::lane_buffer::LaneBuffer;
+use kahuna_core::lane_buffer::{LaneBuffer, LaneWindow};
 use kahuna_core::{KahunaRegion, ModuleEnv, PortDirection, StreamKind, ValueType};
 use kahuna_unit::kahuna_region;
 
@@ -25,11 +25,13 @@ impl Spread {
         Self { lanes }
     }
 
-    pub fn process(&mut self, width: f32, position: &mut [f32], tone: &mut LaneBuffer<f32>) {
+    pub fn process(&mut self, width: f32, position: &mut [f32], tone: &mut LaneWindow<f32>) {
         for (lane, value) in position.iter_mut().enumerate() {
             *value = width * lane as f32;
         }
-        tone.lane_mut(0).fill(width);
+        for lane in 0..tone.lanes() {
+            tone.lane_mut(lane).fill(width + lane as f32);
+        }
     }
 }
 
@@ -61,4 +63,18 @@ fn a_region_is_created_with_its_number_of_lanes() {
 fn every_port_gets_an_alias_for_its_value_type() {
     let _: SpreadWidthValue = 0.5_f32;
     let _: SpreadToneValue = 0.5_f32;
+}
+
+#[test]
+fn a_region_writes_the_signal_of_its_lanes_into_a_window_of_the_buffer() {
+    let env = ModuleEnv { sample_rate: 48_000, max_buffer_size: 4 };
+    let mut region = <Spread as KahunaRegion>::new(&env, 2);
+    let mut tone = LaneBuffer::<f32>::new(4, 3);
+    let mut position = [0.0; 2];
+
+    region.process(1.0, &mut position, &mut tone.window_mut(2, 2));
+
+    assert_eq!(tone.lane(1), [0.0; 3]);
+    assert_eq!(tone.lane(2), [1.0; 3]);
+    assert_eq!(tone.lane(3), [2.0; 3]);
 }

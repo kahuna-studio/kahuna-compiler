@@ -184,7 +184,7 @@ pub trait KahunaConverter: Sized {
 /// `process(inputs.., outputs..)` takes the values directly, like a converter's:
 /// - an event output is `&mut [Vec<T>]`,
 /// - a parameter output is `&mut [T]`,
-/// - a signal output is `&mut LaneBuffer<T>`,
+/// - a signal output is `&mut LaneWindow<T>`, the part of the `LaneBuffer` for the lanes of this call,
 ///
 /// each with one entry per lane.
 pub trait KahunaRegion: Sized {

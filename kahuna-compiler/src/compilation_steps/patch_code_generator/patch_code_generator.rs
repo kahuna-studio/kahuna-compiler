@@ -565,14 +565,18 @@ fn emit_region_call(node: &AnalyzedNode) -> Result<TokenStream> {
 }
 
 /// A region outside of others gets its outputs whole. A region inside another gets the part of every output
-/// that belongs to the lane of the outer region it is called for.
+/// that belongs to the lane of the outer region it is called for. A signal output is passed as a window of the
+/// `LaneBuffer`, so the region looks the same wherever it is.
 fn lane_outputs_of_region(node: &AnalyzedNode, output: &BufferRef) -> TokenStream {
-  if node.run_domain == Domain::Mono {
-    return whole_buffer_mut(output);
-  }
   let field = buffer_field(output);
   let own_lanes = lanes_ident(&node.id);
-  quote!(&mut self.state.#field[lane * self.#own_lanes..(lane + 1) * self.#own_lanes])
+
+  match (output.kind, node.run_domain == Domain::Mono) {
+    (ValueKind::Signal, true) => quote!(&mut self.state.#field.window_mut(0, self.#own_lanes)),
+    (ValueKind::Signal, false) => quote!(&mut self.state.#field.window_mut(lane * self.#own_lanes, self.#own_lanes)),
+    (_, true) => whole_buffer_mut(output),
+    (_, false) => quote!(&mut self.state.#field[lane * self.#own_lanes..(lane + 1) * self.#own_lanes]),
+  }
 }
 
 fn converter_arguments(node: &AnalyzedNode) -> Result<TokenStream> {
@@ -1665,25 +1669,41 @@ mod tests {
     assert!(region_error_with_std(&json).contains("merge node 'merge_0' needs input from the region 'poly_0' it is in"));
   }
 
-  #[test]
-  fn rejects_a_region_with_a_signal_output_inside_another_region() {
-    let json = r#"
+  /// A region with a signal output inside a poly region, and a merge for each region.
+  const NESTED_SIGNAL_OUTPUT_PATCH: &str = r#"
 {
   "nodes": [
     { "id": "midi_in_0", "kind": "interface", "interface": "midi_in" },
     { "id": "knob_0", "kind": "module", "unit": "lib/knob" },
     { "id": "outer_0", "kind": "region", "region": "lib/poly", "lanes": 2, "nodes": [
-      { "id": "spread_0", "kind": "region", "region": "lib/spread", "lanes": 3, "nodes": [] }
-    ] }
+      { "id": "spread_0", "kind": "region", "region": "lib/spread", "lanes": 3, "nodes": [
+        { "id": "merge_inner_0", "kind": "merge", "mode": "sum" }
+      ] },
+      { "id": "merge_0", "kind": "merge", "mode": "average" }
+    ] },
+    { "id": "audio_out_0", "kind": "interface", "interface": "audio_out" }
   ],
   "edges": [
     { "from": "midi_in_0.midi_events", "to": "outer_0.midi_events" },
-    { "from": "knob_0.value", "to": "spread_0.width" }
+    { "from": "knob_0.value", "to": "spread_0.width" },
+    { "from": "spread_0.tone", "to": "merge_inner_0.in" },
+    { "from": "merge_inner_0.out", "to": "merge_0.in" },
+    { "from": "merge_0.out", "to": "audio_out_0.in" }
   ]
 }
 "#;
 
-    assert!(region_error(json).contains("region 'spread_0' in region 'outer_0' has the signal output 'tone'"));
+  #[test]
+  fn a_region_inside_another_gets_the_window_of_its_signal_output_for_every_outer_lane() {
+    let source = generate(NESTED_SIGNAL_OUTPUT_PATCH).unwrap();
+
+    assert!(contains_code(&source, "spread_0__tone: LaneBuffer<f32>,"), "{source}");
+    assert!(contains_code(&source, "spread_0__tone: LaneBuffer::new(outer_0_lanes * spread_0_lanes, max_buffer_size),"), "{source}");
+    assert!(
+      contains_code(&source, "&mut self.state.spread_0__tone.window_mut(lane * self.spread_0_lanes, self.spread_0_lanes)"),
+      "{source}"
+    );
+    assert!(contains_code(&source, "self.state.spread_0__tone.lane(lane * self.spread_0_lanes + inner)"), "{source}");
   }
 
   #[test]
@@ -1831,7 +1851,7 @@ mod tests {
     assert!(
       contains_code(
         &source,
-        "self.spread_0.process(self.state.knob_0__value, &mut self.state.spread_0__position, &mut self.state.spread_0__tone);"
+        "self.spread_0.process(self.state.knob_0__value, &mut self.state.spread_0__position, &mut self.state.spread_0__tone.window_mut(0, self.spread_0_lanes));"
       ),
       "{source}"
     );

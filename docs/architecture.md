@@ -196,15 +196,15 @@ and lane `voice * 3 + unison` is the unison lane `unison` of voice `voice`. The 
 of every lane output. A node inside the inner region reads the values of the outer region as they are: every inner
 lane gets the value of its outer lane. The other way round it needs a `merge`, and each `merge` combines the lanes of
 the region it is listed in: the merge inside the inner region leaves one value per outer lane, and a merge of the
-outer region combines those. A node of the outer region that reads the inner lanes without a merge is rejected. A
-region inside another cannot have a signal output yet, since it would need a window into the buffer of the outer
-region.
+outer region combines those. A node of the outer region that reads the inner lanes without a merge is rejected.
 
 **A region is a unit of a library.** It is declared like a converter with `#[kahuna_region(id = "...")]`: `#[input]`
 ports take what comes from outside, `#[output]` ports hold one value per lane. `init(env, lanes)` creates it, and
 `process(inputs.., outputs..)` runs once per block, outside the lanes, taking the input values directly like a
 converter does. An event output is `&mut [Vec<T>]`, a parameter output `&mut [T]` and a signal output
-`&mut LaneBuffer<T>`, each with one entry per lane. The inputs have no `default` and are not `Option`, since a region
+`&mut LaneWindow<T>`, each with one entry per lane. The window is the part of the `LaneBuffer` for the lanes of the
+call: all lanes of a region outside of others, and the lanes belonging to the current outer lane for a region inside
+another, numbered from 0 in both cases, so the region cannot tell where it is. The inputs have no `default` and are not `Option`, since a region
 without its input has nothing to distribute. The core knows no kind of region: `poly` is in `kahuna-std` and does
 what the voice allocator in the core did before, and `unison` gives each lane its place in a stack of identical
 voices. A library can ship others. The manifest lists a region with the kind `region`, and the catalog resolves `region` of a
