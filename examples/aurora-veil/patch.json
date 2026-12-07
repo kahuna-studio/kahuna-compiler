@@ -27,49 +27,9 @@
           "unit": "kahuna-std/to-velocity"
         },
         {
-          "id": "one_0",
-          "kind": "operator",
-          "unit": "kahuna-std/clamp"
-        },
-        {
-          "id": "zero_0",
-          "kind": "operator",
-          "unit": "kahuna-std/subtract"
-        },
-        {
           "id": "half_0",
           "kind": "operator",
-          "unit": "kahuna-std/crossfade"
-        },
-        {
-          "id": "two_0",
-          "kind": "operator",
-          "unit": "kahuna-std/add"
-        },
-        {
-          "id": "three_0",
-          "kind": "operator",
-          "unit": "kahuna-std/add"
-        },
-        {
-          "id": "four_0",
-          "kind": "operator",
-          "unit": "kahuna-std/add"
-        },
-        {
-          "id": "half_hz_0",
-          "kind": "operator",
-          "unit": "kahuna-std/crossfade"
-        },
-        {
-          "id": "quarter_hz_0",
-          "kind": "operator",
-          "unit": "kahuna-std/crossfade"
-        },
-        {
-          "id": "eighth_hz_0",
-          "kind": "operator",
-          "unit": "kahuna-std/crossfade"
+          "unit": "kahuna-std/scale-offset"
         },
         {
           "id": "amp_env_0",
@@ -113,6 +73,11 @@
           "lanes": 5,
           "nodes": [
             {
+              "id": "saw_spread_0",
+              "kind": "operator",
+              "unit": "kahuna-std/scale-offset"
+            },
+            {
               "id": "saw_pitch_0",
               "kind": "operator",
               "unit": "kahuna-std/add"
@@ -123,9 +88,24 @@
               "unit": "kahuna-std/add"
             },
             {
+              "id": "fifth_spread_0",
+              "kind": "operator",
+              "unit": "kahuna-std/scale-offset"
+            },
+            {
               "id": "fifth_pitch_0",
               "kind": "operator",
               "unit": "kahuna-std/add"
+            },
+            {
+              "id": "octave_base_0",
+              "kind": "operator",
+              "unit": "kahuna-std/scale-offset"
+            },
+            {
+              "id": "octave_spread_0",
+              "kind": "operator",
+              "unit": "kahuna-std/scale-offset"
             },
             {
               "id": "octave_pitch_0",
@@ -185,6 +165,16 @@
           "unit": "kahuna-std/multiply"
         },
         {
+          "id": "cutoff_base_0",
+          "kind": "operator",
+          "unit": "kahuna-std/scale-offset"
+        },
+        {
+          "id": "cutoff_velocity_0",
+          "kind": "operator",
+          "unit": "kahuna-std/scale-offset"
+        },
+        {
           "id": "cutoff_0",
           "kind": "operator",
           "unit": "kahuna-std/add"
@@ -231,115 +221,15 @@
     },
     {
       "from": "freq_0.out",
-      "to": "one_0.input"
-    },
-    {
-      "from": "freq_0.out",
-      "to": "zero_0.a"
-    },
-    {
-      "from": "freq_0.out",
-      "to": "zero_0.b"
-    },
-    {
-      "from": "freq_0.out",
-      "to": "half_0.a"
-    },
-    {
-      "from": "zero_0.out",
-      "to": "half_0.b"
-    },
-    {
-      "from": "one_0.out",
-      "to": "two_0.in[0]"
-    },
-    {
-      "from": "one_0.out",
-      "to": "two_0.in[1]"
-    },
-    {
-      "from": "one_0.out",
-      "to": "three_0.in[0]"
-    },
-    {
-      "from": "one_0.out",
-      "to": "three_0.in[1]"
-    },
-    {
-      "from": "one_0.out",
-      "to": "three_0.in[2]"
-    },
-    {
-      "from": "one_0.out",
-      "to": "four_0.in[0]"
-    },
-    {
-      "from": "one_0.out",
-      "to": "four_0.in[1]"
-    },
-    {
-      "from": "one_0.out",
-      "to": "four_0.in[2]"
-    },
-    {
-      "from": "one_0.out",
-      "to": "four_0.in[3]"
-    },
-    {
-      "from": "one_0.out",
-      "to": "half_hz_0.a"
-    },
-    {
-      "from": "zero_0.out",
-      "to": "half_hz_0.b"
-    },
-    {
-      "from": "half_hz_0.out",
-      "to": "quarter_hz_0.a"
-    },
-    {
-      "from": "zero_0.out",
-      "to": "quarter_hz_0.b"
-    },
-    {
-      "from": "quarter_hz_0.out",
-      "to": "eighth_hz_0.a"
-    },
-    {
-      "from": "zero_0.out",
-      "to": "eighth_hz_0.b"
+      "to": "half_0.input"
     },
     {
       "from": "gate_0.out",
       "to": "amp_env_0.gate"
     },
     {
-      "from": "two_0.out",
-      "to": "amp_env_0.attack"
-    },
-    {
-      "from": "three_0.out",
-      "to": "amp_env_0.release"
-    },
-    {
       "from": "gate_0.out",
       "to": "swell_env_0.gate"
-    },
-    {
-      "from": "four_0.out",
-      "to": "swell_env_0.attack"
-    },
-    {
-      "from": "three_0.out",
-      "to": "swell_env_0.release"
-    },
-    {
-      "from": "quarter_hz_0.out",
-      "to": "body_lfo_0.frequency"
-    },
-    {
-      "from": "eighth_hz_0.out",
-      "to": "air_lfo_0.frequency"
     },
     {
       "from": "body_lfo_0.out",
@@ -362,16 +252,16 @@
       "to": "sub_0.frequency"
     },
     {
+      "from": "stack_0.position",
+      "to": "saw_spread_0.input"
+    },
+    {
       "from": "freq_0.out",
       "to": "saw_pitch_0.in[0]"
     },
     {
-      "from": "stack_0.position",
+      "from": "saw_spread_0.out",
       "to": "saw_pitch_0.in[1]"
-    },
-    {
-      "from": "stack_0.position",
-      "to": "saw_pitch_0.in[2]"
     },
     {
       "from": "freq_0.out",
@@ -382,6 +272,10 @@
       "to": "square_pitch_0.in[1]"
     },
     {
+      "from": "stack_0.position",
+      "to": "fifth_spread_0.input"
+    },
+    {
       "from": "freq_0.out",
       "to": "fifth_pitch_0.in[0]"
     },
@@ -390,32 +284,24 @@
       "to": "fifth_pitch_0.in[1]"
     },
     {
-      "from": "stack_0.position",
+      "from": "fifth_spread_0.out",
       "to": "fifth_pitch_0.in[2]"
     },
     {
-      "from": "stack_0.position",
-      "to": "fifth_pitch_0.in[3]"
+      "from": "freq_0.out",
+      "to": "octave_base_0.input"
     },
     {
-      "from": "freq_0.out",
+      "from": "stack_0.position",
+      "to": "octave_spread_0.input"
+    },
+    {
+      "from": "octave_base_0.out",
       "to": "octave_pitch_0.in[0]"
     },
     {
-      "from": "freq_0.out",
+      "from": "octave_spread_0.out",
       "to": "octave_pitch_0.in[1]"
-    },
-    {
-      "from": "stack_0.position",
-      "to": "octave_pitch_0.in[2]"
-    },
-    {
-      "from": "stack_0.position",
-      "to": "octave_pitch_0.in[3]"
-    },
-    {
-      "from": "stack_0.position",
-      "to": "octave_pitch_0.in[4]"
     },
     {
       "from": "saw_pitch_0.out",
@@ -487,31 +373,19 @@
     },
     {
       "from": "freq_0.out",
+      "to": "cutoff_base_0.input"
+    },
+    {
+      "from": "vel_freq_0.out",
+      "to": "cutoff_velocity_0.input"
+    },
+    {
+      "from": "cutoff_base_0.out",
       "to": "cutoff_0.in[0]"
     },
     {
-      "from": "freq_0.out",
+      "from": "cutoff_velocity_0.out",
       "to": "cutoff_0.in[1]"
-    },
-    {
-      "from": "freq_0.out",
-      "to": "cutoff_0.in[2]"
-    },
-    {
-      "from": "vel_freq_0.out",
-      "to": "cutoff_0.in[3]"
-    },
-    {
-      "from": "vel_freq_0.out",
-      "to": "cutoff_0.in[4]"
-    },
-    {
-      "from": "vel_freq_0.out",
-      "to": "cutoff_0.in[5]"
-    },
-    {
-      "from": "vel_freq_0.out",
-      "to": "cutoff_0.in[6]"
     },
     {
       "from": "pad_0.out",
@@ -541,5 +415,20 @@
       "from": "voices_merge_0.out",
       "to": "audio_out_0.in"
     }
-  ]
+  ],
+  "defaults": {
+    "amp_env_0.attack": 2.0,
+    "amp_env_0.release": 3.0,
+    "swell_env_0.attack": 4.0,
+    "swell_env_0.release": 3.0,
+    "body_lfo_0.frequency": 0.25,
+    "air_lfo_0.frequency": 0.125,
+    "half_0.scale": 0.5,
+    "saw_spread_0.scale": 2.0,
+    "fifth_spread_0.scale": 2.0,
+    "octave_base_0.scale": 2.0,
+    "octave_spread_0.scale": 3.0,
+    "cutoff_base_0.scale": 3.0,
+    "cutoff_velocity_0.scale": 4.0
+  }
 }

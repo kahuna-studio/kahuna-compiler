@@ -1,7 +1,7 @@
 use eyre::{bail, ensure, eyre, Result, WrapErr};
 use std::collections::{HashMap, HashSet};
 use crate::compilation_steps::patch_code_generator::catalog::{Arity, CallStyle, PortSpec, UnitCatalog, UnitSpec, ValueKind, ValueType};
-use crate::compilation_steps::patch_file_parser::patch_graph::{Edge, Node, PatchGraph, PlacedNode};
+use crate::compilation_steps::patch_file_parser::patch_graph::{DefaultValue, Edge, Node, PatchGraph, PlacedNode, PortRef};
 
 /// Where a buffer or a node lives: once for the whole patch, or once per lane of the regions it is in.
 /// `path` lists those regions, the outermost first. The lanes of nested regions lie next to each other:
@@ -73,10 +73,20 @@ pub struct Connection {
   pub source: BufferRef,
 }
 
+/// A value the generated code passes for an input port that has no connection.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Constant {
+  Number(f32),
+  Bool(bool),
+}
+
 #[derive(Debug, Clone)]
 pub struct ResolvedInput {
   pub port: PortSpec,
   pub connections: Vec<Connection>,
+  /// Without a connection: the value from the `defaults` of the patch, else the default of a value
+  /// operator's port. `None` for a module's port that is left to the module's own default.
+  pub default: Option<Constant>,
 }
 
 #[derive(Debug, Clone)]
@@ -119,6 +129,7 @@ pub fn analyze(graph: &PatchGraph, catalog: &dyn UnitCatalog) -> Result<Analyzed
   let placed = graph.placed_nodes();
   validate_node_ids(&placed)?;
   validate_edge_endpoints(graph, &placed)?;
+  validate_default_targets(graph, &placed)?;
 
   let nodes = topological_order(placed, graph)?
     .into_iter()
@@ -154,7 +165,8 @@ fn analyze_node(
   let behavior = behavior_of(node, catalog)?;
   let (input_ports, output_ports) = port_specs(&behavior, &sources);
 
-  let inputs = resolve_inputs(node.id(), &input_ports, &wired)?;
+  let defaults = defaults_of_node(graph, node.id());
+  let inputs = resolve_inputs(node.id(), &input_ports, &wired, &defaults, accepts_defaults(&behavior))?;
   let outputs = output_ports
     .iter()
     .map(|port| BufferRef {
@@ -301,10 +313,15 @@ fn ensure_sources_are_readable(id: &str, enclosing: &[String], sources: &[Buffer
   }
 }
 
+/// The values the patch gives to input ports of the node: port name and value.
+type NodeDefaults<'a> = Vec<(String, &'a DefaultValue)>;
+
 fn resolve_inputs(
   node_id: &str,
   ports: &[PortSpec],
   wired: &[(&Edge, BufferRef)],
+  defaults: &NodeDefaults,
+  defaults_allowed: bool,
 ) -> Result<Vec<ResolvedInput>> {
   if let Some((edge, _)) = wired
     .iter()
@@ -312,10 +329,20 @@ fn resolve_inputs(
   {
     bail!("node '{node_id}' has no input port '{}'", edge.to.port);
   }
+  if let Some((port, _)) = defaults.iter().find(|(name, _)| !ports.iter().any(|port| port.name == *name)) {
+    bail!("node '{node_id}' has no input port '{port}', so it cannot have a default");
+  }
+  ensure!(
+    defaults.is_empty() || defaults_allowed,
+    "node '{node_id}' cannot have defaults: only modules and operators have inputs with defaults"
+  );
 
   ports
     .iter()
-    .map(|port| resolve_input(node_id, port, wired))
+    .map(|port| {
+      let value = defaults.iter().find(|(name, _)| *name == port.name).map(|(_, value)| *value);
+      resolve_input(node_id, port, wired, value, defaults_allowed)
+    })
     .collect()
 }
 
@@ -323,6 +350,8 @@ fn resolve_input(
   node_id: &str,
   port: &PortSpec,
   wired: &[(&Edge, BufferRef)],
+  patch_default: Option<&DefaultValue>,
+  defaults_allowed: bool,
 ) -> Result<ResolvedInput> {
   let mut connections = wired
     .iter()
@@ -334,12 +363,74 @@ fn resolve_input(
     .collect::<Vec<_>>();
   connections.sort_by_key(|connection| connection.index);
 
-  validate_connections(node_id, port, &connections)?;
+  let patch_default = patch_default.map(|value| constant_for(node_id, port, value)).transpose()?;
+  let can_have_default = defaults_allowed && matches!(port.kind, ValueKind::Parameter | ValueKind::Number);
+  validate_connections(node_id, port, &connections, patch_default.is_some(), can_have_default)?;
 
   Ok(ResolvedInput {
     port: port.clone(),
     connections,
+    default: patch_default.or(port.default.map(Constant::Number)),
   })
+}
+
+/// Only modules and value operators take defaults: the inputs of the other nodes are events or lanes.
+fn accepts_defaults(behavior: &Behavior) -> bool {
+  matches!(behavior, Behavior::Unit { spec } if matches!(spec.call_style, CallStyle::Module | CallStyle::ValueOperator { .. }))
+}
+
+/// The value of a default for `port`: a number for an `f32` port, `true` or `false` for a `bool` port.
+fn constant_for(node_id: &str, port: &PortSpec, value: &DefaultValue) -> Result<Constant> {
+  ensure!(
+    port.arity != Arity::Variadic,
+    "default for '{node_id}.{}' is not possible: the port takes several connections",
+    port.name
+  );
+  ensure!(
+    matches!(port.kind, ValueKind::Parameter | ValueKind::Number),
+    "default for '{node_id}.{}' is not possible: the port takes {}, and only parameters have defaults",
+    port.name,
+    describe(port.kind, &port.value_type)
+  );
+  match (port.value_type.name.as_str(), value) {
+    ("f32", DefaultValue::Number(number)) => {
+      let number = number.as_f64().ok_or_else(|| eyre!("default for '{node_id}.{}' is not a number", port.name))?;
+      Ok(Constant::Number(number as f32))
+    }
+    ("bool", DefaultValue::Bool(flag)) => Ok(Constant::Bool(*flag)),
+    ("f32", DefaultValue::Bool(_)) => bail!("default for '{node_id}.{}' must be a number", port.name),
+    ("bool", DefaultValue::Number(_)) => bail!("default for '{node_id}.{}' must be true or false", port.name),
+    (other, _) => bail!(
+      "default for '{node_id}.{}' is not possible: defaults are for ports of f32 and bool, this one takes {other}",
+      port.name
+    ),
+  }
+}
+
+/// The defaults of the patch whose port belongs to the node.
+fn defaults_of_node<'a>(graph: &'a PatchGraph, node_id: &str) -> NodeDefaults<'a> {
+  graph
+    .defaults
+    .iter()
+    .filter_map(|(key, value)| {
+      let port = key.parse::<PortRef>().ok()?;
+      (port.node == node_id).then_some((port.port, value))
+    })
+    .collect()
+}
+
+/// Every key of `defaults` names a port of a node of the patch, like `adsr_0.release`.
+fn validate_default_targets(graph: &PatchGraph, placed: &[PlacedNode]) -> Result<()> {
+  for key in graph.defaults.keys() {
+    let port = key.parse::<PortRef>().wrap_err_with(|| format!("invalid key '{key}' in defaults"))?;
+    ensure!(port.index.is_none(), "invalid key '{key}' in defaults: a default belongs to a port, not to one of its connections");
+    ensure!(
+      placed.iter().any(|node| node.node.id() == port.node),
+      "default '{key}' is for the node '{}', which does not exist",
+      port.node
+    );
+  }
+  Ok(())
 }
 
 /// A value operator's `Number` output carries an audio signal as soon as one input does,
@@ -360,7 +451,13 @@ fn describe(kind: ValueKind, value_type: &ValueType) -> String {
   format!("{kind:?} of {}", value_type.name)
 }
 
-fn validate_connections(node_id: &str, port: &PortSpec, connections: &[Connection]) -> Result<()> {
+fn validate_connections(
+  node_id: &str,
+  port: &PortSpec,
+  connections: &[Connection],
+  has_default: bool,
+  can_have_default: bool,
+) -> Result<()> {
   if let Some(mismatch) = connections.iter().find(|connection| {
     !port.kind.accepts(connection.source.kind) || !port.value_type.matches(&connection.source.value_type)
   }) {
@@ -376,9 +473,10 @@ fn validate_connections(node_id: &str, port: &PortSpec, connections: &[Connectio
 
   match port.arity {
     Arity::Required => {
+      let hint = if can_have_default { ", or a value in the defaults of the patch" } else { "" };
       ensure!(
-                connections.len() == 1,
-                "required input '{node_id}.{}' needs exactly one connection, found {}",
+                connections.len() == 1 || (connections.is_empty() && has_default),
+                "required input '{node_id}.{}' needs exactly one connection, found {}{hint}",
                 port.name,
                 connections.len()
             );

@@ -217,12 +217,25 @@ lane). The same sound runs on every lane because everything from outside reaches
 differ is what the nodes inside do with the position, such as `scale-offset` for a detune amount in front of an
 oscillator's frequency.
 
+**A patch gives unconnected inputs their values.** The top level of `patch.json` can have a `defaults` section next
+to `nodes` and `edges`: `"defaults": { "tremolo_lfo_0.frequency": 3.0, "amp_env_0.release": 1.5 }`. A key is a port
+like in an edge (without an index), a value a number or `true` or `false`. For an input without a connection the
+generated code uses, in this order: the value in `defaults`, the default of the unit, and for a module the module's own
+resolution (`None` for an optional input). A value stands in for the connection of a required input too, so an
+oscillator needs no cable for a fixed frequency. A connection to the port wins; the value stays in the file and
+applies again when the cable is removed. Only `Parameter` inputs of modules and the inputs of value operators have
+defaults, with the value type `f32` (a number) or `bool`; an input with several connections, a signal input, an
+event input, any input of a converter, a region or an interface, a port or node that does not exist and a value of
+the wrong type are errors that name the key. The `range` of a port in the manifest is a hint for the UI and is not
+checked against a value. The section has the shape that a preset of the same ports needs later, and the values are
+what automation overrides at run time.
+
 **An enum is the simplest custom type.** A plain enum marked `#[kahuna_enum]` is the value type of parameter ports,
 e.g. `Parameter<Option<NoiseColor>>` on the `noise` unit. The macro adds `Debug`, `Clone`, `Copy`, `PartialEq`, `Eq`
 and `Default`, which is the first variant; variants carry no data. The manifest lists each enum under `enums` with its
 name, its path in the library and its variants as written, for tools such as the IDE; the compiler does not need the
-list to connect ports. A patch has no constants, so the only way to put a value on an enum wire is a converter that
-outputs the enum; an unconnected optional enum port gets `None`. Which enum values the host can automate is open:
+list to connect ports. `defaults` of a patch hold numbers and booleans only, so the only way to put a value on an enum wire is a converter
+that outputs the enum; an unconnected optional enum port gets `None`. Which enum values the host can automate is open:
 automation parameters are stepped floats, which fits an index into the variants.
 
 **Units are referenced by id, not by Rust path.** An id defaults to the struct name in kebab-case

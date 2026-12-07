@@ -1,4 +1,4 @@
-use crate::compilation_steps::patch_code_generator::analysis::{analyze, rust_name, AnalyzedNode, AnalyzedPatch, Behavior, BufferRef, Connection, Domain, MergeMode, ResolvedInput};
+use crate::compilation_steps::patch_code_generator::analysis::{analyze, rust_name, AnalyzedNode, AnalyzedPatch, Behavior, BufferRef, Connection, Constant, Domain, MergeMode, ResolvedInput};
 use crate::compilation_steps::patch_code_generator::catalog::{Arity, CallStyle, UnitCatalog, UnitSpec, ValueKind};
 use eyre::{bail, ensure, eyre, Result, WrapErr};
 use proc_macro2::{Ident, TokenStream};
@@ -483,10 +483,9 @@ fn emit_value_operator(node: &AnalyzedNode, spec: &UnitSpec, fold: bool) -> Resu
   for input in &node.inputs {
     if input.connections.is_empty() {
       let default = input
-        .port
         .default
         .ok_or_else(|| eyre!("input '{}.{}' is not connected and has no default", node.id, input.port.name))?;
-      arguments.push(quote!(#default));
+      arguments.push(constant_expression(default));
     }
     for connection in &input.connections {
       arguments.push(operator_argument(&connection.source, &node.run_domain, per_sample));
@@ -599,14 +598,27 @@ fn module_arguments(node: &AnalyzedNode, type_path: &str) -> Result<TokenStream>
     })
 }
 
+/// A connection, else the default of the patch, else nothing: the module resolves its own default.
 fn module_input_argument(input: &ResolvedInput, consumer: &Domain) -> TokenStream {
-  match (input.connections.first(), input.port.arity) {
-    (Some(connection), Arity::Optional) => {
+  match (input.connections.first(), input.default, input.port.arity) {
+    (Some(connection), _, Arity::Optional) => {
       let value = read_expression(&connection.source, consumer);
       quote!(Some(#value))
     }
-    (Some(connection), _) => read_expression(&connection.source, consumer),
-    (None, _) => quote!(None),
+    (Some(connection), _, _) => read_expression(&connection.source, consumer),
+    (None, Some(default), Arity::Optional) => {
+      let value = constant_expression(default);
+      quote!(Some(#value))
+    }
+    (None, Some(default), _) => constant_expression(default),
+    (None, None, _) => quote!(None),
+  }
+}
+
+fn constant_expression(constant: Constant) -> TokenStream {
+  match constant {
+    Constant::Number(number) => quote!(#number),
+    Constant::Bool(flag) => quote!(#flag),
   }
 }
 
@@ -1155,6 +1167,130 @@ mod tests {
     ), "{source}");
     assert!(contains_code(&source, "poly_0__octave_0__out: Vec<f32>"));
     assert!(!source.contains("octave_0: "), "operators have no instance");
+  }
+
+  /// The patch with `defaults` added, as the text of the `defaults` section.
+  fn with_defaults(patch: &str, defaults: &str) -> String {
+    patch.replacen("\"edges\": [", &format!("\"defaults\": {{ {defaults} }},\n  \"edges\": ["), 1)
+  }
+
+  fn error_of(json: &str) -> String {
+    let graph: PatchGraph = json.parse().unwrap();
+    format!("{:#}", generate_patch_source(&graph, std_catalog()).unwrap_err())
+  }
+
+  #[test]
+  fn a_default_of_the_patch_replaces_the_default_of_a_value_operator() {
+    let json = with_defaults(PARAMETER_OPERATOR_PATCH, "\"octave_0.scale\": 2.0, \"octave_0.offset\": 0.5");
+    let graph: PatchGraph = json.parse().unwrap();
+
+    let source = generate_patch_source(&graph, std_catalog()).unwrap();
+
+    assert!(contains_code(
+      &source,
+      "scale_offset(self.state.poly_0__freq_conv_0__out[lane], 2f32, 0.5f32);"
+    ), "{source}");
+  }
+
+  #[test]
+  fn a_default_of_the_patch_replaces_the_default_of_a_module() {
+    let json = with_defaults(SINE_PATCH, "\"adsr_0.release\": 1.5");
+    let graph: PatchGraph = json.parse().unwrap();
+
+    let source = generate_patch_source(&graph, std_catalog()).unwrap();
+
+    assert!(contains_code(&source, "None, None, None, Some(1.5f32)"), "{source}");
+  }
+
+  #[test]
+  fn a_default_of_the_patch_stands_in_for_a_required_input() {
+    let json = with_defaults(PARAMETER_OPERATOR_PATCH, "\"sine_osc_0.frequency\": 220")
+      .replace("{ \"from\": \"octave_0.out\", \"to\": \"sine_osc_0.frequency\" },", "");
+    let graph: PatchGraph = json.parse().unwrap();
+
+    let source = generate_patch_source(&graph, std_catalog()).unwrap();
+
+    assert!(contains_code(&source, "Inputs::new(220f32)"), "{source}");
+  }
+
+  #[test]
+  fn a_default_of_a_boolean_input_is_true_or_false() {
+    let json = with_defaults(SINE_PATCH, "\"adsr_0.gate\": true")
+      .replace("{ \"from\": \"gate_conv_0.out\", \"to\": \"adsr_0.gate\" },", "");
+    let graph: PatchGraph = json.parse().unwrap();
+
+    let source = generate_patch_source(&graph, std_catalog()).unwrap();
+
+    assert!(contains_code(&source, "Inputs::new(true, None, None, None, None)"), "{source}");
+  }
+
+  #[test]
+  fn a_connection_wins_over_the_default_of_the_patch() {
+    let with_default = with_defaults(PARAMETER_OPERATOR_PATCH, "\"sine_osc_0.frequency\": 220, \"octave_0.input\": 1");
+    let graph: PatchGraph = with_default.parse().unwrap();
+    let plain: PatchGraph = PARAMETER_OPERATOR_PATCH.parse().unwrap();
+
+    assert_eq!(
+      generate_patch_source(&graph, std_catalog()).unwrap(),
+      generate_patch_source(&plain, std_catalog()).unwrap()
+    );
+  }
+
+  #[test]
+  fn an_input_without_connection_and_default_says_where_a_default_goes() {
+    let json = PARAMETER_OPERATOR_PATCH.replace("{ \"from\": \"octave_0.out\", \"to\": \"sine_osc_0.frequency\" },", "");
+
+    assert!(
+      error_of(&json).contains("required input 'sine_osc_0.frequency' needs exactly one connection, found 0, or a value in the defaults of the patch"),
+      "{}",
+      error_of(&json)
+    );
+  }
+
+  #[test]
+  fn rejects_a_default_for_a_node_that_does_not_exist() {
+    let json = with_defaults(SINE_PATCH, "\"adsr_1.release\": 1.5");
+
+    assert!(error_of(&json).contains("default 'adsr_1.release' is for the node 'adsr_1', which does not exist"), "{}", error_of(&json));
+  }
+
+  #[test]
+  fn rejects_a_default_for_a_port_that_does_not_exist() {
+    let json = with_defaults(SINE_PATCH, "\"adsr_0.hold\": 1.5");
+
+    assert!(error_of(&json).contains("node 'adsr_0' has no input port 'hold'"), "{}", error_of(&json));
+  }
+
+  #[test]
+  fn rejects_a_default_for_a_port_of_another_node_than_a_module_or_operator() {
+    for key in ["freq_conv_0.midi_events", "audio_out_0.in", "merge_0.in", "poly_0.midi_events"] {
+      let json = with_defaults(SINE_PATCH, &format!("\"{key}\": 1"));
+
+      assert!(error_of(&json).contains("cannot have defaults"), "{key}: {}", error_of(&json));
+    }
+  }
+
+  #[test]
+  fn rejects_a_default_of_the_wrong_type() {
+    let for_number = with_defaults(SINE_PATCH, "\"adsr_0.release\": true");
+    let for_bool = with_defaults(SINE_PATCH, "\"adsr_0.gate\": 1");
+
+    assert!(error_of(&for_number).contains("default for 'adsr_0.release' must be a number"), "{}", error_of(&for_number));
+    assert!(error_of(&for_bool).contains("default for 'adsr_0.gate' must be true or false"), "{}", error_of(&for_bool));
+  }
+
+  #[test]
+  fn rejects_a_default_for_an_input_with_several_connections() {
+    let json = with_defaults(SINE_PATCH, "\"mult_0.in\": 1");
+
+    assert!(error_of(&json).contains("default for 'mult_0.in' is not possible: the port takes several connections"), "{}", error_of(&json));
+  }
+
+  #[test]
+  fn rejects_a_default_for_a_connection_of_a_port() {
+    let json = with_defaults(SINE_PATCH, "\"mult_0.in[0]\": 1");
+
+    assert!(error_of(&json).contains("a default belongs to a port, not to one of its connections"), "{}", error_of(&json));
   }
 
   #[test]

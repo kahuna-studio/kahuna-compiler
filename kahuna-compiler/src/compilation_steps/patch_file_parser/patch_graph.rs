@@ -1,5 +1,6 @@
 use eyre::{bail, Result, WrapErr};
 use serde::{Deserialize, Deserializer, Serialize};
+use std::collections::BTreeMap;
 use std::str::FromStr;
 
 /// Patch graph schema used by the compiler frontend.
@@ -10,6 +11,19 @@ pub struct PatchGraph {
     pub nodes: Vec<Node>,
     #[serde(default)]
     pub edges: Vec<Edge>,
+    /// The values of input ports that have no connection, by port: `"adsr_0.release": 1.5`. They replace
+    /// the default of the unit. A port without default, e.g. the frequency of an oscillator, needs no
+    /// connection when it has a value here. A connection to the port wins over its value.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub defaults: BTreeMap<String, DefaultValue>,
+}
+
+/// The value of an input port in `PatchGraph::defaults`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum DefaultValue {
+    Bool(bool),
+    Number(serde_json::Number),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -158,11 +172,13 @@ impl FromStr for PatchGraph {
             nodes: Vec<serde_json::Value>,
             #[serde(default)]
             edges: Vec<Edge>,
+            #[serde(default)]
+            defaults: BTreeMap<String, DefaultValue>,
         }
 
         let raw: RawPatchGraph = serde_json::from_str(s).wrap_err("failed to parse patch graph")?;
         let nodes = parse_nodes(raw.nodes).wrap_err("failed to parse patch graph")?;
-        Ok(PatchGraph { nodes, edges: raw.edges })
+        Ok(PatchGraph { nodes, edges: raw.edges, defaults: raw.defaults })
     }
 }
 
@@ -240,6 +256,33 @@ mod tests {
         let error = json.parse::<PatchGraph>().unwrap_err();
 
         assert!(format!("{error:#}").contains("node at position 1 has no id"), "{error:#}");
+    }
+
+    #[test]
+    fn test_defaults_are_numbers_or_booleans_by_port() {
+        let json = r#"{ "nodes": [], "defaults": { "adsr_0.release": 1.5, "lfo_0.frequency": 3, "gate_0.gate": true } }"#;
+
+        let graph: PatchGraph = json.parse().unwrap();
+
+        assert_eq!(graph.defaults.len(), 3);
+        assert_eq!(graph.defaults["adsr_0.release"], DefaultValue::Number(serde_json::Number::from_f64(1.5).unwrap()));
+        assert_eq!(graph.defaults["lfo_0.frequency"], DefaultValue::Number(3.into()));
+        assert_eq!(graph.defaults["gate_0.gate"], DefaultValue::Bool(true));
+    }
+
+    #[test]
+    fn test_a_patch_without_defaults_has_none() {
+        let graph: PatchGraph = r#"{ "nodes": [] }"#.parse().unwrap();
+
+        assert!(graph.defaults.is_empty());
+        assert!(!serde_json::to_string(&graph).unwrap().contains("defaults"));
+    }
+
+    #[test]
+    fn test_a_default_that_is_neither_number_nor_boolean_is_rejected() {
+        let error = r#"{ "nodes": [], "defaults": { "adsr_0.release": "long" } }"#.parse::<PatchGraph>().unwrap_err();
+
+        assert!(format!("{error:#}").contains("failed to parse patch graph"), "{error:#}");
     }
 
     const REGION_PATCH: &str = r#"

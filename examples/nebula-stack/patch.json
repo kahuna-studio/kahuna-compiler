@@ -1,87 +1,244 @@
 {
   "nodes": [
-    { "id": "midi_in_0", "kind": "interface", "interface": "midi_in" },
-
-    { "id": "voices_0", "kind": "region", "region": "kahuna-std/poly", "lanes": 6, "nodes": [
-      { "id": "freq_0", "kind": "converter", "unit": "kahuna-std/to-freq" },
-      { "id": "gate_0", "kind": "converter", "unit": "kahuna-std/to-gate" },
-
-      { "id": "one_0", "kind": "operator", "unit": "kahuna-std/clamp" },
-      { "id": "rate_3_0", "kind": "operator", "unit": "kahuna-std/add" },
-
-      { "id": "amp_env_0", "kind": "module", "unit": "kahuna-std/adsr" },
-      { "id": "timbre_env_0", "kind": "module", "unit": "kahuna-std/adsr" },
-      { "id": "morph_lfo_0", "kind": "module", "unit": "kahuna-std/triangle" },
-      { "id": "tremolo_lfo_0", "kind": "module", "unit": "kahuna-std/sine" },
-      { "id": "morph_position_0", "kind": "operator", "unit": "kahuna-std/crossfade" },
-
-      { "id": "stack_0", "kind": "region", "region": "kahuna-std/unison", "lanes": 5, "nodes": [
-        { "id": "detune_0", "kind": "operator", "unit": "kahuna-std/add" },
-        { "id": "saw_0", "kind": "module", "unit": "kahuna-std/saw" },
-        { "id": "square_0", "kind": "module", "unit": "kahuna-std/square" },
-        { "id": "morph_0", "kind": "operator", "unit": "kahuna-std/crossfade" },
-        { "id": "stack_merge_0", "kind": "merge", "mode": "average" }
-      ] },
-
-      { "id": "cutoff_0", "kind": "operator", "unit": "kahuna-std/add" },
-      { "id": "filter_0", "kind": "module", "unit": "kahuna-std/filter" },
-      { "id": "vca_0", "kind": "operator", "unit": "kahuna-std/multiply" },
-      { "id": "tremolo_amount_0", "kind": "operator", "unit": "kahuna-std/multiply" },
-      { "id": "tremolo_0", "kind": "operator", "unit": "kahuna-std/crossfade" },
-
-      { "id": "voices_merge_0", "kind": "merge", "mode": "average" }
-    ] },
-
-    { "id": "audio_out_0", "kind": "interface", "interface": "audio_out" }
+    {
+      "id": "midi_in_0",
+      "kind": "interface",
+      "interface": "midi_in"
+    },
+    {
+      "id": "voices_0",
+      "kind": "region",
+      "region": "kahuna-std/poly",
+      "lanes": 6,
+      "nodes": [
+        {
+          "id": "freq_0",
+          "kind": "converter",
+          "unit": "kahuna-std/to-freq"
+        },
+        {
+          "id": "gate_0",
+          "kind": "converter",
+          "unit": "kahuna-std/to-gate"
+        },
+        {
+          "id": "amp_env_0",
+          "kind": "module",
+          "unit": "kahuna-std/adsr"
+        },
+        {
+          "id": "timbre_env_0",
+          "kind": "module",
+          "unit": "kahuna-std/adsr"
+        },
+        {
+          "id": "morph_lfo_0",
+          "kind": "module",
+          "unit": "kahuna-std/triangle"
+        },
+        {
+          "id": "tremolo_lfo_0",
+          "kind": "module",
+          "unit": "kahuna-std/sine"
+        },
+        {
+          "id": "morph_position_0",
+          "kind": "operator",
+          "unit": "kahuna-std/crossfade"
+        },
+        {
+          "id": "stack_0",
+          "kind": "region",
+          "region": "kahuna-std/unison",
+          "lanes": 5,
+          "nodes": [
+            {
+              "id": "spread_0",
+              "kind": "operator",
+              "unit": "kahuna-std/scale-offset"
+            },
+            {
+              "id": "detune_0",
+              "kind": "operator",
+              "unit": "kahuna-std/add"
+            },
+            {
+              "id": "saw_0",
+              "kind": "module",
+              "unit": "kahuna-std/saw"
+            },
+            {
+              "id": "square_0",
+              "kind": "module",
+              "unit": "kahuna-std/square"
+            },
+            {
+              "id": "morph_0",
+              "kind": "operator",
+              "unit": "kahuna-std/crossfade"
+            },
+            {
+              "id": "stack_merge_0",
+              "kind": "merge",
+              "mode": "average"
+            }
+          ]
+        },
+        {
+          "id": "cutoff_0",
+          "kind": "operator",
+          "unit": "kahuna-std/scale-offset"
+        },
+        {
+          "id": "filter_0",
+          "kind": "module",
+          "unit": "kahuna-std/filter"
+        },
+        {
+          "id": "vca_0",
+          "kind": "operator",
+          "unit": "kahuna-std/multiply"
+        },
+        {
+          "id": "tremolo_amount_0",
+          "kind": "operator",
+          "unit": "kahuna-std/multiply"
+        },
+        {
+          "id": "tremolo_0",
+          "kind": "operator",
+          "unit": "kahuna-std/crossfade"
+        },
+        {
+          "id": "voices_merge_0",
+          "kind": "merge",
+          "mode": "average"
+        }
+      ]
+    },
+    {
+      "id": "audio_out_0",
+      "kind": "interface",
+      "interface": "audio_out"
+    }
   ],
-
   "edges": [
-    { "from": "midi_in_0.midi_events", "to": "voices_0.midi_events" },
-    { "from": "voices_0.out", "to": "freq_0.midi_events" },
-    { "from": "voices_0.out", "to": "gate_0.midi_events" },
-
-    { "from": "freq_0.out", "to": "one_0.input" },
-    { "from": "one_0.out", "to": "rate_3_0.in[0]" },
-    { "from": "one_0.out", "to": "rate_3_0.in[1]" },
-    { "from": "one_0.out", "to": "rate_3_0.in[2]" },
-
-    { "from": "gate_0.out", "to": "amp_env_0.gate" },
-    { "from": "one_0.out", "to": "amp_env_0.release" },
-    { "from": "gate_0.out", "to": "timbre_env_0.gate" },
-    { "from": "one_0.out", "to": "timbre_env_0.decay" },
-    { "from": "one_0.out", "to": "timbre_env_0.release" },
-
-    { "from": "one_0.out", "to": "morph_lfo_0.frequency" },
-    { "from": "rate_3_0.out", "to": "tremolo_lfo_0.frequency" },
-    { "from": "morph_lfo_0.out", "to": "morph_position_0.a" },
-    { "from": "timbre_env_0.envelope", "to": "morph_position_0.b" },
-
-    { "from": "freq_0.out", "to": "detune_0.in[0]" },
-    { "from": "stack_0.position", "to": "detune_0.in[1]" },
-    { "from": "stack_0.position", "to": "detune_0.in[2]" },
-    { "from": "stack_0.position", "to": "detune_0.in[3]" },
-    { "from": "detune_0.out", "to": "saw_0.frequency" },
-    { "from": "detune_0.out", "to": "square_0.frequency" },
-    { "from": "saw_0.out", "to": "morph_0.a" },
-    { "from": "square_0.out", "to": "morph_0.b" },
-    { "from": "morph_position_0.out", "to": "morph_0.position" },
-    { "from": "morph_0.out", "to": "stack_merge_0.in" },
-
-    { "from": "freq_0.out", "to": "cutoff_0.in[0]" },
-    { "from": "freq_0.out", "to": "cutoff_0.in[1]" },
-    { "from": "freq_0.out", "to": "cutoff_0.in[2]" },
-    { "from": "freq_0.out", "to": "cutoff_0.in[3]" },
-    { "from": "stack_merge_0.out", "to": "filter_0.input" },
-    { "from": "cutoff_0.out", "to": "filter_0.low_pass_cutoff" },
-
-    { "from": "filter_0.out", "to": "vca_0.in[0]" },
-    { "from": "amp_env_0.envelope", "to": "vca_0.in[1]" },
-    { "from": "vca_0.out", "to": "tremolo_amount_0.in[0]" },
-    { "from": "tremolo_lfo_0.out", "to": "tremolo_amount_0.in[1]" },
-    { "from": "vca_0.out", "to": "tremolo_0.a" },
-    { "from": "tremolo_amount_0.out", "to": "tremolo_0.b" },
-
-    { "from": "tremolo_0.out", "to": "voices_merge_0.in" },
-    { "from": "voices_merge_0.out", "to": "audio_out_0.in" }
-  ]
+    {
+      "from": "midi_in_0.midi_events",
+      "to": "voices_0.midi_events"
+    },
+    {
+      "from": "voices_0.out",
+      "to": "freq_0.midi_events"
+    },
+    {
+      "from": "voices_0.out",
+      "to": "gate_0.midi_events"
+    },
+    {
+      "from": "gate_0.out",
+      "to": "amp_env_0.gate"
+    },
+    {
+      "from": "gate_0.out",
+      "to": "timbre_env_0.gate"
+    },
+    {
+      "from": "morph_lfo_0.out",
+      "to": "morph_position_0.a"
+    },
+    {
+      "from": "timbre_env_0.envelope",
+      "to": "morph_position_0.b"
+    },
+    {
+      "from": "stack_0.position",
+      "to": "spread_0.input"
+    },
+    {
+      "from": "freq_0.out",
+      "to": "detune_0.in[0]"
+    },
+    {
+      "from": "spread_0.out",
+      "to": "detune_0.in[1]"
+    },
+    {
+      "from": "detune_0.out",
+      "to": "saw_0.frequency"
+    },
+    {
+      "from": "detune_0.out",
+      "to": "square_0.frequency"
+    },
+    {
+      "from": "saw_0.out",
+      "to": "morph_0.a"
+    },
+    {
+      "from": "square_0.out",
+      "to": "morph_0.b"
+    },
+    {
+      "from": "morph_position_0.out",
+      "to": "morph_0.position"
+    },
+    {
+      "from": "morph_0.out",
+      "to": "stack_merge_0.in"
+    },
+    {
+      "from": "freq_0.out",
+      "to": "cutoff_0.input"
+    },
+    {
+      "from": "stack_merge_0.out",
+      "to": "filter_0.input"
+    },
+    {
+      "from": "cutoff_0.out",
+      "to": "filter_0.low_pass_cutoff"
+    },
+    {
+      "from": "filter_0.out",
+      "to": "vca_0.in[0]"
+    },
+    {
+      "from": "amp_env_0.envelope",
+      "to": "vca_0.in[1]"
+    },
+    {
+      "from": "vca_0.out",
+      "to": "tremolo_amount_0.in[0]"
+    },
+    {
+      "from": "tremolo_lfo_0.out",
+      "to": "tremolo_amount_0.in[1]"
+    },
+    {
+      "from": "vca_0.out",
+      "to": "tremolo_0.a"
+    },
+    {
+      "from": "tremolo_amount_0.out",
+      "to": "tremolo_0.b"
+    },
+    {
+      "from": "tremolo_0.out",
+      "to": "voices_merge_0.in"
+    },
+    {
+      "from": "voices_merge_0.out",
+      "to": "audio_out_0.in"
+    }
+  ],
+  "defaults": {
+    "amp_env_0.release": 1.0,
+    "timbre_env_0.decay": 1.0,
+    "timbre_env_0.release": 1.0,
+    "morph_lfo_0.frequency": 1.0,
+    "tremolo_lfo_0.frequency": 3.0,
+    "spread_0.scale": 3.0,
+    "cutoff_0.scale": 4.0
+  }
 }
