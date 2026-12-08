@@ -1,34 +1,54 @@
 use eyre::{bail, Result, WrapErr};
+use schemars::{json_schema, JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
 use std::str::FromStr;
 
-/// Patch graph schema used by the compiler frontend.
+/// The JSON Schema of `patch.json`, generated from the types of this file: the structure of the format.
+/// What it cannot say, such as that node ids are unique or that the ports of an edge exist and fit
+/// together, is checked when the patch is analysed; `docs/patch-format.md` lists those rules.
+pub fn patch_schema() -> serde_json::Value {
+    serde_json::to_value(schemars::schema_for!(PatchGraph)).expect("a schema is JSON")
+}
+
+/// A Kahuna patch: the nodes, the edges between their ports and the values of unconnected ports.
 ///
 /// Minimal and forgiving: unknown fields are ignored so the graph can evolve.
-#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, Default, PartialEq, Eq)]
+#[schemars(title = "Kahuna patch")]
 pub struct PatchGraph {
+    /// The nodes outside of all regions. A region lists the nodes inside of it.
     pub nodes: Vec<Node>,
+    /// The cables, one flat list for the whole patch: nodes inside of regions are named by their id,
+    /// which is unique across the patch.
     #[serde(default)]
     pub edges: Vec<Edge>,
     /// The values of input ports that have no connection, by port: `"adsr_0.release": 1.5`. They replace
     /// the default of the unit. A port without default, e.g. the frequency of an oscillator, needs no
     /// connection when it has a value here. A connection to the port wins over its value.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[schemars(extend("propertyNames" = { "pattern": PORT_KEY_PATTERN }))]
     pub defaults: BTreeMap<String, DefaultValue>,
 }
 
+/// A node id, a dot and a port name, like `adsr_0.release`.
+const PORT_KEY_PATTERN: &str = r"^[A-Za-z_][A-Za-z0-9_-]*\.[A-Za-z_][A-Za-z0-9_]*$";
+
+/// A node id, a dot, a port name and optionally the index of a connection, like `mult_0.in[1]`.
+const PORT_REF_PATTERN: &str = r"^[A-Za-z_][A-Za-z0-9_-]*\.[A-Za-z_][A-Za-z0-9_]*(\[[0-9]+\])?$";
+
 /// The value of an input port in `PatchGraph::defaults`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum DefaultValue {
     Bool(bool),
     Number(serde_json::Number),
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Node {
+    /// The way into or out of the instrument. `interface` is `midi_in` or `audio_out`.
     Interface { id: String, interface: String },
     /// A frame around `nodes` that runs them once per lane, e.g. once per voice. `region` names the
     /// kind of region, which decides how the lanes come to be; `lanes` is how many there are.
@@ -36,15 +56,20 @@ pub enum Node {
     /// passes through a `merge` in `nodes`.
     Region {
         id: String,
+        /// The unit of the region in a library, like `kahuna-std/poly`.
         region: String,
+        #[schemars(range(min = 1))]
         lanes: usize,
         #[serde(deserialize_with = "deserialize_nodes")]
         nodes: Vec<Node>,
     },
+    /// A unit with state that processes signals, like `kahuna-std/adsr`. `unit` is `library/name`.
     Module { id: String, unit: String },
+    /// A unit that turns one kind of stream into another, like `kahuna-std/to-freq`.
     Converter { id: String, unit: String },
+    /// A value operator without state, like `kahuna-std/multiply`.
     Operator { id: String, unit: String },
-    /// Combines the lanes of the region it is in; the one way out of a region.
+    /// Combines the lanes of the region it is in; the one way out of a region. `mode` is `average` or `sum`.
     Merge { id: String, mode: String },
 }
 
@@ -95,7 +120,7 @@ impl PatchGraph {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct Edge {
     pub from: PortRef,
     pub to: PortRef,
@@ -106,12 +131,22 @@ pub struct Edge {
 }
 
 /// A reference to a node's port, optionally indexed — e.g. `mult_0.in[0]` or `merge_0.out`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(try_from = "String", into = "String")]
+#[schemars(schema_with = "port_ref_schema")]
 pub struct PortRef {
     pub node: String,
     pub port: String,
     pub index: Option<usize>,
+}
+
+fn port_ref_schema(_generator: &mut SchemaGenerator) -> Schema {
+    json_schema!({
+        "type": "string",
+        "pattern": PORT_REF_PATTERN,
+        "description": "A port of a node: `node.port`, or `node.port[index]` for one of the connections of an input that takes several.",
+        "examples": ["freq_0.out", "mult_0.in[1]"]
+    })
 }
 
 impl FromStr for PortRef {

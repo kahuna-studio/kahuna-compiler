@@ -62,7 +62,8 @@ repository, and the Studio works the same way wherever they are.
 
 `instrument.toml` is simple, flat, hand-written metadata. `patch.json` and `parameters.json` are
 both structured and both touched by tooling (the Studio writes patches; the compiler can seed parameter
-suggestions).
+suggestions). The format of `patch.json` is specified in [patch-format.md](patch-format.md); its JSON Schema is
+generated from the types of the compiler.
 
 A library is any Rust library crate that provides one or more units and a manifest — a private collection shared
 across instruments, `kahuna-std`, or any other library. Every library except `kahuna-std` is listed in

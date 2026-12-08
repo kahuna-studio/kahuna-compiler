@@ -1,0 +1,224 @@
+{
+  "$defs": {
+    "DefaultValue": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "number"
+        }
+      ],
+      "description": "The value of an input port in `PatchGraph::defaults`."
+    },
+    "Edge": {
+      "properties": {
+        "amount": {
+          "description": "Makes the edge a modulation: the port gets `amount` times the source added to its value, in the unit\nof the port (`600` for a cutoff in Hz). A port without this is fed by the edge as it is.",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "from": {
+          "$ref": "#/$defs/PortRef"
+        },
+        "to": {
+          "$ref": "#/$defs/PortRef"
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "type": "object"
+    },
+    "Node": {
+      "oneOf": [
+        {
+          "description": "The way into or out of the instrument. `interface` is `midi_in` or `audio_out`.",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "interface": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "interface",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "interface"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A frame around `nodes` that runs them once per lane, e.g. once per voice. `region` names the\nkind of region, which decides how the lanes come to be; `lanes` is how many there are.\nWhatever comes into the region from outside reaches every lane, and what leaves it\npasses through a `merge` in `nodes`.",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "region",
+              "type": "string"
+            },
+            "lanes": {
+              "format": "uint",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "nodes": {
+              "items": {
+                "$ref": "#/$defs/Node"
+              },
+              "type": "array"
+            },
+            "region": {
+              "description": "The unit of the region in a library, like `kahuna-std/poly`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "region",
+            "lanes",
+            "nodes"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A unit with state that processes signals, like `kahuna-std/adsr`. `unit` is `library/name`.",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "module",
+              "type": "string"
+            },
+            "unit": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "unit"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A unit that turns one kind of stream into another, like `kahuna-std/to-freq`.",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "converter",
+              "type": "string"
+            },
+            "unit": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "unit"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A value operator without state, like `kahuna-std/multiply`.",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "operator",
+              "type": "string"
+            },
+            "unit": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "unit"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Combines the lanes of the region it is in; the one way out of a region. `mode` is `average` or `sum`.",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "merge",
+              "type": "string"
+            },
+            "mode": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "mode"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "PortRef": {
+      "description": "A reference to a node's port, optionally indexed — e.g. `mult_0.in[0]` or `merge_0.out`.",
+      "examples": [
+        "freq_0.out",
+        "mult_0.in[1]"
+      ],
+      "pattern": "^[A-Za-z_][A-Za-z0-9_-]*\\.[A-Za-z_][A-Za-z0-9_]*(\\[[0-9]+\\])?$",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "A Kahuna patch: the nodes, the edges between their ports and the values of unconnected ports.\n\nMinimal and forgiving: unknown fields are ignored so the graph can evolve.",
+  "properties": {
+    "defaults": {
+      "additionalProperties": {
+        "$ref": "#/$defs/DefaultValue"
+      },
+      "description": "The values of input ports that have no connection, by port: `\"adsr_0.release\": 1.5`. They replace\nthe default of the unit. A port without default, e.g. the frequency of an oscillator, needs no\nconnection when it has a value here. A connection to the port wins over its value.",
+      "propertyNames": {
+        "pattern": "^[A-Za-z_][A-Za-z0-9_-]*\\.[A-Za-z_][A-Za-z0-9_]*$"
+      },
+      "type": "object"
+    },
+    "edges": {
+      "default": [],
+      "description": "The cables, one flat list for the whole patch: nodes inside of regions are named by their id,\nwhich is unique across the patch.",
+      "items": {
+        "$ref": "#/$defs/Edge"
+      },
+      "type": "array"
+    },
+    "nodes": {
+      "description": "The nodes outside of all regions. A region lists the nodes inside of it.",
+      "items": {
+        "$ref": "#/$defs/Node"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "nodes"
+  ],
+  "title": "Kahuna patch",
+  "type": "object"
+}

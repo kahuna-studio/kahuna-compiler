@@ -79,6 +79,9 @@ kahuna-compiler build my-synth/
 writes the crate to `my-synth/.kahuna/rust/`, builds it with cargo and puts the executable in
 `my-synth/.kahuna/bin/`. Everything in `.kahuna/` is generated and can be deleted at any time.
 
+The format of `patch.json` is specified in [docs/patch-format.md](docs/patch-format.md), with a JSON Schema in
+[schemas/patch.schema.json](schemas/patch.schema.json) (`kahuna-compiler schema` prints it).
+
 Input ports that have no cable can get a value in a `defaults` section of `patch.json`, e.g.
 `"defaults": { "adsr_0.release": 1.5 }`. It replaces the default of the unit, and a cable to the port wins.
 An edge with an `amount` modulates a port instead of feeding it: `{ "from": "lfo_0.out", "to": "filter_0.low_pass_cutoff",

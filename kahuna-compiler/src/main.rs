@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use clap::{Parser, Subcommand};
 use eyre::{eyre, Result, WrapErr};
 use std::process::ExitCode;
-use kahuna_compiler::api::write_library_manifest;
+use kahuna_compiler::api::{patch_schema, write_library_manifest};
 use kahuna_compiler::database::CompilerDatabase;
 use kahuna_compiler::inputs::{load_workspace, INSTRUMENT_FILE};
 use kahuna_compiler::pipeline::{build_instrument, GENERATED_DIR};
@@ -47,6 +47,10 @@ enum Command {
         /// Directory containing instrument.toml
         instrument_dir: PathBuf,
     },
+    /// Prints the JSON Schema of patch.json
+    ///
+    /// Add `"$schema": "<path to the printed file>"` to a patch.json for validation in editors.
+    Schema,
     /// Writes kahuna-library.json for a unit library by reading its source, without compiling it
     Manifest {
         /// Directory containing the library's Cargo.toml
@@ -68,6 +72,10 @@ fn run_command(command: Command) -> Result<()> {
     match command {
         Command::Build { instrument_dir, output_dir } => build(instrument_dir, output_dir),
         Command::Watch { instrument_dir } => compile_and_watch(instrument_dir),
+        Command::Schema => {
+            println!("{}", serde_json::to_string_pretty(&patch_schema())?);
+            Ok(())
+        }
         Command::Manifest { library_dir } => {
             let path = write_library_manifest(&library_dir)?;
             println!("✓ Wrote {}", path.display());
