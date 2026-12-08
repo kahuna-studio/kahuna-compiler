@@ -81,6 +81,8 @@ writes the crate to `my-synth/.kahuna/rust/`, builds it with cargo and puts the 
 
 Input ports that have no cable can get a value in a `defaults` section of `patch.json`, e.g.
 `"defaults": { "adsr_0.release": 1.5 }`. It replaces the default of the unit, and a cable to the port wins.
+An edge with an `amount` modulates a port instead of feeding it: `{ "from": "lfo_0.out", "to": "filter_0.low_pass_cutoff",
+"amount": 600 }` adds 600 Hz times the LFO to the cutoff, which starts from a cable or from the value in `defaults`.
 
 ---
 
@@ -102,8 +104,9 @@ keyboard: a key press sounds a sine with an envelope. Press Enter to quit.
 
 A bigger example is `examples/nebula-stack`: a six-voice polyphonic synth (`kahuna-std/poly`) in which every voice runs
 a five-voice unison stack (`kahuna-std/unison`) of detuned saw and square oscillators. An LFO and an envelope morph
-between the two waveforms, a second envelope shapes the amplitude, a key-tracked low-pass filter sits behind the stack
-and a 3 Hz LFO adds a tremolo. Build it the same way:
+between the two waveforms, a second envelope shapes the amplitude, a key-tracked low-pass filter sits behind the stack,
+which the LFO and the envelope modulate (as they modulate the pulse width of the square wave), and a 3 Hz LFO adds a
+tremolo. Build it the same way:
 
 ```
 cargo run -p kahuna-compiler -- build examples/nebula-stack --output-dir /tmp/nebula-stack
@@ -112,8 +115,8 @@ cargo run -p kahuna-compiler -- build examples/nebula-stack --output-dir /tmp/ne
 
 `examples/event-horizon` is a psytrance lead: four voices, each a seven-voice unison stack with three layers (a saw, a
 square and a saw one octave up). The octave layer is chopped by a 10 Hz square-wave gate, which gives the rolling top
-end; a slow LFO and a short "bite" envelope morph the body between saw and square. The filter follows the key. The gate
-rate is fixed at 10 Hz (16th notes at 150 BPM), as patches have no tempo input yet.
+end; a slow LFO and a short "bite" envelope morph the body between saw and square. The filter follows the key, and the bite
+envelope sweeps it. The gate rate is fixed at 10 Hz (16th notes at 150 BPM), as patches have no tempo input yet.
 
 ```
 cargo run -p kahuna-compiler -- build examples/event-horizon --output-dir /tmp/event-horizon
@@ -124,7 +127,7 @@ cargo run -p kahuna-compiler -- build examples/event-horizon --output-dir /tmp/e
 (a fifth and an octave above) plus a sine one octave below. Slow LFOs (0.25 and 0.125 Hz) and a four-second swell
 envelope morph the layers into each other, with a two-second attack and a three-second release. The velocity of the
 played note (`kahuna-std/to-velocity`, 0 to 1) scales the level, opens the filter and shifts the mix towards the upper
-layers.
+layers. The swell envelope and a slow LFO move the filter, and the pulse width of the square wave follows the 0.25 Hz LFO.
 
 ```
 cargo run -p kahuna-compiler -- build examples/aurora-veil --output-dir /tmp/aurora-veil

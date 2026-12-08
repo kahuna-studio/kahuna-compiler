@@ -80,10 +80,20 @@ pub enum Constant {
   Bool(bool),
 }
 
+/// An edge with an `amount`: its source times the amount is added to the value of the port.
+#[derive(Debug, Clone)]
+pub struct Modulation {
+  pub source: BufferRef,
+  pub amount: f32,
+}
+
 #[derive(Debug, Clone)]
 pub struct ResolvedInput {
   pub port: PortSpec,
+  /// The edges that feed the port as they are.
   pub connections: Vec<Connection>,
+  /// The edges that modulate the port. The value to start from is a connection, else `default`.
+  pub modulations: Vec<Modulation>,
   /// Without a connection: the value from the `defaults` of the patch, else the default of a value
   /// operator's port. `None` for a module's port that is left to the module's own default.
   pub default: Option<Constant>,
@@ -353,9 +363,12 @@ fn resolve_input(
   patch_default: Option<&DefaultValue>,
   defaults_allowed: bool,
 ) -> Result<ResolvedInput> {
-  let mut connections = wired
+  let (modulating, feeding): (Vec<_>, Vec<_>) = wired
     .iter()
     .filter(|(edge, _)| edge.to.port == port.name)
+    .partition(|(edge, _)| edge.amount.is_some());
+  let mut connections = feeding
+    .into_iter()
     .map(|(edge, source)| Connection {
       index: edge.to.index,
       source: source.clone(),
@@ -367,11 +380,53 @@ fn resolve_input(
   let can_have_default = defaults_allowed && matches!(port.kind, ValueKind::Parameter | ValueKind::Number);
   validate_connections(node_id, port, &connections, patch_default.is_some(), can_have_default)?;
 
+  let modulations = resolve_modulations(node_id, port, &modulating, !connections.is_empty() || patch_default.is_some(), defaults_allowed)?;
+
   Ok(ResolvedInput {
     port: port.clone(),
     connections,
+    modulations,
     default: patch_default.or(port.default.map(Constant::Number)),
   })
+}
+
+/// The edges with an `amount` to a port. Only `f32` parameters of modules can be modulated, by `f32` signals
+/// and parameters, and the port needs a value to start from: a connection or a default of the patch.
+fn resolve_modulations(
+  node_id: &str,
+  port: &PortSpec,
+  modulating: &[&(&Edge, BufferRef)],
+  has_start_value: bool,
+  is_module: bool,
+) -> Result<Vec<Modulation>> {
+  if modulating.is_empty() {
+    return Ok(Vec::new());
+  }
+  let target = format!("{node_id}.{}", port.name);
+  ensure!(
+    is_module && port.kind == ValueKind::Parameter && port.arity != Arity::Variadic && port.value_type.matches(&ValueType::f32()),
+    "'{target}' cannot be modulated: an amount is for the f32 parameter inputs of modules"
+  );
+  ensure!(
+    has_start_value,
+    "'{target}' is modulated but has no value to start from: connect it or give it a value in the defaults of the patch"
+  );
+
+  modulating
+    .iter()
+    .map(|(edge, source)| {
+      ensure!(
+        matches!(source.kind, ValueKind::Signal | ValueKind::Parameter) && source.value_type.matches(&ValueType::f32()),
+        "'{}.{}' cannot modulate '{target}': it provides {}, and only f32 signals and parameters modulate",
+        source.node_id,
+        source.port_name,
+        describe(source.kind, &source.value_type)
+      );
+      ensure!(edge.to.index.is_none(), "input '{target}' is not indexed");
+      let amount = edge.amount.as_ref().and_then(|amount| amount.as_f64()).ok_or_else(|| eyre!("the amount of the edge to '{target}' is not a number"))?;
+      Ok(Modulation { source: source.clone(), amount: amount as f32 })
+    })
+    .collect()
 }
 
 /// Only modules and value operators take defaults: the inputs of the other nodes are events or lanes.

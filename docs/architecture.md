@@ -230,6 +230,18 @@ the wrong type are errors that name the key. The `range` of a port in the manife
 checked against a value. The section has the shape that a preset of the same ports needs later, and the values are
 what automation overrides at run time.
 
+**An edge with an `amount` modulates a port.** `{ "from": "lfo_0.out", "to": "filter_0.low_pass_cutoff", "amount": 600 }`
+does not feed the port; it adds `amount` times the value of the source to it, in the unit of the port (Hz for a
+cutoff). The value to start from is the cable of the port or, without one, its value in `defaults`, which is the
+position of the knob; the amount is the range around it. A bipolar source such as an LFO moves the value around the
+start, a unipolar one such as an envelope from the start upwards, and a negative amount reverses it. Any number of
+edges can modulate one port, and they add up. A source can be a signal or a parameter of type `f32`; the value of a
+signal is the one at the start of the block, so the port is modulated at block rate (a block of 256 frames at 48 kHz
+is about 5 ms, and the filter interpolates its coefficients across the block). This is also how a signal reaches a
+parameter input, which a plain edge cannot do. Only `f32` parameter inputs of modules can be modulated; a value
+operator takes signals directly, and an input of another type or an input without a start value is an error that names
+the port. `defaults` do not need a cable to be modulated, and the amount is not checked against the `range` of the port.
+
 **An enum is the simplest custom type.** A plain enum marked `#[kahuna_enum]` is the value type of parameter ports,
 e.g. `Parameter<Option<NoiseColor>>` on the `noise` unit. The macro adds `Debug`, `Clone`, `Copy`, `PartialEq`, `Eq`
 and `Default`, which is the first variant; variants carry no data. The manifest lists each enum under `enums` with its

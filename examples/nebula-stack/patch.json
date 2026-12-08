@@ -230,6 +230,21 @@
     {
       "from": "voices_merge_0.out",
       "to": "audio_out_0.in"
+    },
+    {
+      "from": "morph_lfo_0.out",
+      "to": "filter_0.low_pass_cutoff",
+      "amount": 600
+    },
+    {
+      "from": "timbre_env_0.envelope",
+      "to": "filter_0.low_pass_cutoff",
+      "amount": 2500
+    },
+    {
+      "from": "morph_lfo_0.out",
+      "to": "square_0.pulse_width",
+      "amount": 0.3
     }
   ],
   "defaults": {
@@ -239,6 +254,7 @@
     "morph_lfo_0.frequency": 1.0,
     "tremolo_lfo_0.frequency": 3.0,
     "spread_0.scale": 3.0,
-    "cutoff_0.scale": 4.0
+    "cutoff_0.scale": 4.0,
+    "square_0.pulse_width": 0.5
   }
 }

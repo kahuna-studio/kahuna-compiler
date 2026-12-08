@@ -599,7 +599,12 @@ fn module_arguments(node: &AnalyzedNode, type_path: &str) -> Result<TokenStream>
 }
 
 /// A connection, else the default of the patch, else nothing: the module resolves its own default.
+/// Modulations are added to the connection or the default, which a modulated input has one of.
 fn module_input_argument(input: &ResolvedInput, consumer: &Domain) -> TokenStream {
+  if !input.modulations.is_empty() {
+    let value = modulated_value(input, consumer);
+    return if input.port.arity == Arity::Optional { quote!(Some(#value)) } else { value };
+  }
   match (input.connections.first(), input.default, input.port.arity) {
     (Some(connection), _, Arity::Optional) => {
       let value = read_expression(&connection.source, consumer);
@@ -613,6 +618,24 @@ fn module_input_argument(input: &ResolvedInput, consumer: &Domain) -> TokenStrea
     (None, Some(default), _) => constant_expression(default),
     (None, None, _) => quote!(None),
   }
+}
+
+/// `start + amount * source + ..`, with the value of a signal at the start of the block.
+fn modulated_value(input: &ResolvedInput, consumer: &Domain) -> TokenStream {
+  let start = match (input.connections.first(), input.default) {
+    (Some(connection), _) => read_expression(&connection.source, consumer),
+    (None, Some(default)) => constant_expression(default),
+    (None, None) => unreachable!("a modulated input has a start value, which the analysis checks"),
+  };
+  let modulations = input.modulations.iter().map(|modulation| {
+    let amount = modulation.amount;
+    let value = read_expression(&modulation.source, consumer);
+    match modulation.source.kind {
+      ValueKind::Signal => quote!(+ (#amount) * (#value).first().copied().unwrap_or_default()),
+      _ => quote!(+ (#amount) * #value),
+    }
+  });
+  quote!((#start #(#modulations)*))
 }
 
 fn constant_expression(constant: Constant) -> TokenStream {
@@ -1291,6 +1314,80 @@ mod tests {
     let json = with_defaults(SINE_PATCH, "\"mult_0.in[0]\": 1");
 
     assert!(error_of(&json).contains("a default belongs to a port, not to one of its connections"), "{}", error_of(&json));
+  }
+
+  fn with_edges(patch: &str, edges: &str) -> String {
+    patch.replacen("\"edges\": [", &format!("\"edges\": [\n    {edges},"), 1)
+  }
+
+  #[test]
+  fn a_modulation_is_added_to_the_connection_of_the_port() {
+    let json = with_edges(SINE_PATCH, "{ \"from\": \"adsr_0.envelope\", \"to\": \"sine_osc_0.frequency\", \"amount\": 100 }");
+    let graph: PatchGraph = json.parse().unwrap();
+
+    let source = generate_patch_source(&graph, std_catalog()).unwrap();
+
+    assert!(contains_code(
+      &source,
+      "(self.state.poly_0__freq_conv_0__out[lane] + (100f32) * (&self.state.poly_0__adsr_0__envelope.lane(lane)[..frames]).first().copied().unwrap_or_default())"
+    ), "{source}");
+  }
+
+  #[test]
+  fn a_modulation_starts_from_the_default_of_the_patch_and_adds_up() {
+    let json = with_defaults(
+      &with_edges(
+        SINE_PATCH,
+        "{ \"from\": \"freq_conv_0.out\", \"to\": \"adsr_0.attack\", \"amount\": 0.001 },
+    { \"from\": \"freq_conv_0.out\", \"to\": \"adsr_0.attack\", \"amount\": -0.5 }",
+      ),
+      "\"adsr_0.attack\": 0.5",
+    );
+    let graph: PatchGraph = json.parse().unwrap();
+
+    let source = generate_patch_source(&graph, std_catalog()).unwrap();
+
+    assert!(contains_code(
+      &source,
+      "Some((0.5f32 + (0.001f32) * self.state.poly_0__freq_conv_0__out[lane] + (-0.5f32) * self.state.poly_0__freq_conv_0__out[lane]))"
+    ), "{source}");
+  }
+
+  #[test]
+  fn rejects_a_modulation_without_a_value_to_start_from() {
+    let json = with_edges(SINE_PATCH, "{ \"from\": \"freq_conv_0.out\", \"to\": \"adsr_0.attack\", \"amount\": 1 }");
+
+    assert!(
+      error_of(&json).contains("'adsr_0.attack' is modulated but has no value to start from"),
+      "{}",
+      error_of(&json)
+    );
+  }
+
+  #[test]
+  fn rejects_a_modulation_of_a_port_that_is_not_an_f32_parameter_of_a_module() {
+    for target in ["adsr_0.gate", "mult_0.in[0]"] {
+      let json = with_edges(SINE_PATCH, &format!("{{ \"from\": \"freq_conv_0.out\", \"to\": \"{target}\", \"amount\": 1 }}"));
+
+      assert!(error_of(&json).contains("cannot be modulated"), "{target}: {}", error_of(&json));
+    }
+  }
+
+  #[test]
+  fn rejects_a_modulation_by_events() {
+    let json = with_defaults(
+      &with_edges(SINE_PATCH, "{ \"from\": \"poly_0.out\", \"to\": \"adsr_0.attack\", \"amount\": 1 }"),
+      "\"adsr_0.attack\": 0.5",
+    );
+
+    assert!(error_of(&json).contains("cannot modulate 'adsr_0.attack'"), "{}", error_of(&json));
+  }
+
+  #[test]
+  fn a_signal_still_cannot_feed_a_parameter_without_an_amount() {
+    let json = with_edges(SINE_PATCH, "{ \"from\": \"sine_osc_0.out\", \"to\": \"adsr_0.attack\" }");
+
+    assert!(error_of(&json).contains("type mismatch on 'adsr_0.attack'"), "{}", error_of(&json));
   }
 
   #[test]

@@ -99,6 +99,10 @@ impl PatchGraph {
 pub struct Edge {
     pub from: PortRef,
     pub to: PortRef,
+    /// Makes the edge a modulation: the port gets `amount` times the source added to its value, in the unit
+    /// of the port (`600` for a cutoff in Hz). A port without this is fed by the edge as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub amount: Option<serde_json::Number>,
 }
 
 /// A reference to a node's port, optionally indexed — e.g. `mult_0.in[0]` or `merge_0.out`.
@@ -268,6 +272,30 @@ mod tests {
         assert_eq!(graph.defaults["adsr_0.release"], DefaultValue::Number(serde_json::Number::from_f64(1.5).unwrap()));
         assert_eq!(graph.defaults["lfo_0.frequency"], DefaultValue::Number(3.into()));
         assert_eq!(graph.defaults["gate_0.gate"], DefaultValue::Bool(true));
+    }
+
+    #[test]
+    fn test_an_edge_can_have_an_amount() {
+        let json = r#"{ "nodes": [], "edges": [
+            { "from": "lfo_0.out", "to": "filter_0.cutoff", "amount": 600 },
+            { "from": "env_0.envelope", "to": "filter_0.cutoff", "amount": -0.5 },
+            { "from": "freq_0.out", "to": "sine_0.frequency" } ] }"#;
+
+        let graph: PatchGraph = json.parse().unwrap();
+
+        assert_eq!(graph.edges[0].amount, Some(600.into()));
+        assert_eq!(graph.edges[1].amount, Some(serde_json::Number::from_f64(-0.5).unwrap()));
+        assert_eq!(graph.edges[2].amount, None);
+        assert!(!serde_json::to_string(&graph.edges[2]).unwrap().contains("amount"));
+    }
+
+    #[test]
+    fn test_an_amount_that_is_not_a_number_is_rejected() {
+        let error = r#"{ "nodes": [], "edges": [ { "from": "a.out", "to": "b.in", "amount": "half" } ] }"#
+            .parse::<PatchGraph>()
+            .unwrap_err();
+
+        assert!(format!("{error:#}").contains("failed to parse patch graph"), "{error:#}");
     }
 
     #[test]
