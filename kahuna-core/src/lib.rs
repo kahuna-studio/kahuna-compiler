@@ -7,6 +7,7 @@ pub mod patch;
 pub mod io_nodes;
 pub mod mix;
 pub mod wire;
+pub mod dynamic;
 
 use std::any::TypeId;
 pub use crate::midi::MidiEvent;

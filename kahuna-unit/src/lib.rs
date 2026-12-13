@@ -1,3 +1,5 @@
+mod adapter;
+
 use kahuna_core::{Rate, StreamKind};
 use kahuna_unit_syntax::{
     parse_enum, parse_unit, parse_value_operator, port_value_alias, strip_input_attributes, Direction, PortConfiguration, UnitAttributes,
@@ -96,6 +98,7 @@ fn expand_module(attribute: proc_macro2::TokenStream, item: proc_macro2::TokenSt
     let output_constructor_parameters = generated_output_ports.iter().map(|port| &port.constructor_parameter);
     let output_constructor_initializers = generated_output_ports.iter().map(|port| &port.constructor_initializer);
     let output_specifications = generated_output_ports.iter().map(|port| &port.specification);
+    let adapter = adapter::module(struct_name, &module);
 
     // prefixed with the struct name so several modules can share one Rust module
     let inputs_name = format_ident!("{}Inputs", struct_name);
@@ -142,6 +145,8 @@ fn expand_module(attribute: proc_macro2::TokenStream, item: proc_macro2::TokenSt
                 Self::init(env)
             }
         }
+
+        #adapter
     })
 }
 
@@ -161,6 +166,7 @@ fn expand_converter(attribute: proc_macro2::TokenStream, item: proc_macro2::Toke
     let specifications = converter.ports(Direction::Input).map(|port| generate_input_port(port).specification)
       .chain(converter.ports(Direction::Output).map(|port| generate_output_port(port).specification));
     let value_type_items = converter.ports.iter().map(|port| generate_value_type_items(struct_name, port));
+    let adapter = adapter::converter(struct_name, &converter);
 
     Ok(quote! {
         #(#struct_attributes)*
@@ -179,6 +185,8 @@ fn expand_converter(attribute: proc_macro2::TokenStream, item: proc_macro2::Toke
                 Self::init(env)
             }
         }
+
+        #adapter
     })
 }
 
@@ -198,6 +206,7 @@ fn expand_region(attribute: proc_macro2::TokenStream, item: proc_macro2::TokenSt
     let specifications = region.ports(Direction::Input).map(|port| generate_input_port(port).specification)
       .chain(region.ports(Direction::Output).map(|port| generate_output_port(port).specification));
     let value_type_items = region.ports.iter().map(|port| generate_value_type_items(struct_name, port));
+    let adapter = adapter::region(struct_name, &region);
 
     Ok(quote! {
         #(#struct_attributes)*
@@ -216,6 +225,8 @@ fn expand_region(attribute: proc_macro2::TokenStream, item: proc_macro2::TokenSt
                 Self::init(env, lanes)
             }
         }
+
+        #adapter
     })
 }
 
@@ -292,8 +303,9 @@ fn expand_value_operator(attribute: proc_macro2::TokenStream, item: proc_macro2:
     let attributes = UnitAttributes::parse(attribute)?;
     let mut function: ItemFn = syn::parse2(item)?;
 
-    // parse: only to validate; the manifest generator reads the same declaration
-    parse_value_operator(&function, &attributes)?;
+    // parse: shared with the compiler's manifest generator, so both agree on id and ports
+    let operator = parse_value_operator(&function, &attributes)?;
+    let adapter = adapter::value_operator(&function, &operator);
 
     strip_input_attributes(&mut function);
     // generated patch code calls the operator once per sample, from another crate
@@ -301,7 +313,11 @@ fn expand_value_operator(attribute: proc_macro2::TokenStream, item: proc_macro2:
         function.attrs.push(syn::parse_quote!(#[inline]));
     }
 
-    Ok(quote! { #function })
+    Ok(quote! {
+        #function
+
+        #adapter
+    })
 }
 
 /// For one port: the alias generated patch code names the wire's type with, and the check that the

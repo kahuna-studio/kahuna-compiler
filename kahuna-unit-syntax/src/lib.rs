@@ -99,6 +99,12 @@ pub fn port_value_alias(struct_name: &str, port_name: &str) -> String {
     format!("{struct_name}{}Value", port_name.to_upper_camel_case())
 }
 
+/// The name of the function the value operator macro defines next to an operator, which describes
+/// it to a host that runs patches without compiling them.
+pub fn operator_unit_function(function_name: &str) -> String {
+    format!("{function_name}_kahuna_unit")
+}
+
 /// The explicit id if there is one, else the default; either way it must be a valid id.
 pub(crate) fn unit_id(attributes: &UnitAttributes, name: &Ident) -> syn::Result<String> {
     match &attributes.id {

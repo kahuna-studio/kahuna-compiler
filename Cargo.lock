@@ -1270,6 +1270,7 @@ dependencies = [
  "jsonschema",
  "kahuna-core",
  "kahuna-patch",
+ "kahuna-std",
  "kahuna-unit-syntax",
  "lazy_static",
  "notify-debouncer-mini",

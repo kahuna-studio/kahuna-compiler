@@ -27,7 +27,7 @@ prettyplease = "0.3.0"
 kahuna-core = { path = "../kahuna-core" }
 kahuna-patch = { path = "../kahuna-patch" }
 kahuna-unit-syntax = { path = "../kahuna-unit-syntax" }
-schemars = "1.2.3"
 
 [dev-dependencies]
 jsonschema = "0.65.0"
+kahuna-std = { path = "../kahuna-std" }

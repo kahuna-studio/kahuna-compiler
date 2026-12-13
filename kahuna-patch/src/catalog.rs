@@ -110,6 +110,13 @@ impl StaticCatalog {
       units: units.into_iter().collect(),
     }
   }
+
+  /// Every unit with what patches call it, sorted by that.
+  pub fn units(&self) -> Vec<(&str, &UnitSpec)> {
+    let mut units = self.units.iter().map(|(unit, spec)| (unit.as_str(), spec)).collect::<Vec<_>>();
+    units.sort_by_key(|(unit, _)| *unit);
+    units
+  }
 }
 
 impl UnitCatalog for StaticCatalog {

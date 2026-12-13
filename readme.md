@@ -154,7 +154,7 @@ must exit with `Error: …` and status 1, never with a panic.
 | Crate                | Role                                                            |
 |----------------------|-----------------------------------------------------------------|
 | `kahuna-compiler`    | CLI and library: instrument compiler, language front end        |
-| `kahuna-core`        | Unit and patch abstractions, stream and port types              |
+| `kahuna-core`        | Unit and patch abstractions, stream and port types; units behind a common interface |
 | `kahuna-unit`        | The `#[kahuna_*]` attribute macros                              |
 | `kahuna-unit-syntax` | Parser for unit declarations, shared by macros and compiler     |
 | `kahuna-patch`       | Patch format, unit catalog and patch analysis                   |

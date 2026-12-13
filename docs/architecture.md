@@ -154,7 +154,8 @@ inputs: signals and events have no "not connected" value that `process()` could 
 **A port can carry any value type that may travel through a cable.** `Signal<T>`, `Parameter<T>` and `Event<T>` take
 the `T` the unit's author writes: a number, a bool, an enum, a struct such as a stereo frame. The rule is `Copy +
 Default + 'static` for signals and parameters, which are copied between buffers and start out as `T::default()`, and
-`Clone + 'static` for events, which only exist when they happen and need no default (`MidiEvent` has none). The unit
+`Clone + 'static` for events, which only exist when they happen and need no default (`MidiEvent` has none). All of them
+are `Send`, as is the state of a unit, since a patch is handed to the audio thread. The unit
 macros check every port against it, spanned at the port's type, so a violation is reported where the type is written.
 Nothing converts implicitly: two ports connect when their types have the same name, with `Unipolar` and `Bipolar`
 counting as `f32`, and a value of another type needs a converter that outputs it. A library defines such a converter
@@ -276,6 +277,28 @@ planned engine, which runs a patch without compiling it so that the patch can ch
 same result, so both agree on which patches are valid and what they mean. The catalog is built from the library
 manifests in the compiler.
 
+## Units at run time
+
+The generated patch calls every unit with its own types. An engine, which runs a patch without compiling it, only
+knows the units when it reads the patch, so it needs them behind one interface. `kahuna_core::dynamic` is that
+interface; the engine itself does not exist yet.
+
+- **Adapters.** The unit macros implement `DynamicUnit` for every module, converter and region: it takes the wires of
+  a call and calls the typed `process` with them, so a unit is written once for both ways of running it. A value
+  operator gets a function `{name}_kahuna_unit()` next to it, which works on a whole block, sample by sample. Operators
+  that take a list of values, or have type parameters, get none, as patches can't use them yet.
+- **Wires.** One buffer per output port, one entry per lane: a `LaneBuffer` for a signal, a `Vec` for a parameter, a
+  `Vec` of event lists for events. An input names a wire and a lane. Defaults and modulated values are wires the host
+  fills, so units don't know about them.
+- **Merge.** The type of a wire knows how to merge lanes if the value type implements `Mix`; the macros find that out
+  for each output port, so a library's own types merge like numbers.
+- **Registry.** A `UnitRegistry` maps `{library}/{unit id}` to the unit's description: its ports, the types of its
+  output wires and its constructor. The compiler generates its source from the unit catalog (`registry_generator`),
+  to be compiled into a host together with the libraries.
+
+A call does not allocate. The host checks the value types of all connections before it runs them; a wire of the wrong
+type inside a call is a bug of the host and panics.
+
 ## Runtime
 
 `kahuna-runtime` runs a compiled `Patch` on the audio output and MIDI input of the system. It has two layers, so
@@ -313,7 +336,7 @@ Known limitation: the audio callback and the patch's I/O nodes share the output 
 
 | Crate                 | Role                                                                  |
 |------------------------|-----------------------------------------------------------------------|
-| `kahuna-core`         | Module, port, and patch abstractions                                  |
+| `kahuna-core`         | Module, port, and patch abstractions; units behind a common interface |
 | `kahuna-unit`         | `#[kahuna_module]`, `#[kahuna_converter]`, `#[kahuna_region]`, `#[kahuna_value_operator]` macros |
 | `kahuna-unit-syntax`  | Parser for unit declarations, shared by the macro and the compiler    |
 | `kahuna-patch`        | Patch format, unit catalog and patch analysis, shared by backends     |

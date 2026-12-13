@@ -43,6 +43,10 @@ impl Widener {
     pub fn init(_env: &ModuleEnv) -> Self {
         Self {}
     }
+
+    pub fn process<'a>(&mut self, inputs: &WidenerInputs<'a>, outputs: &mut WidenerOutputs<'a>) {
+        outputs.out.copy_from_slice(inputs.input);
+    }
 }
 
 #[kahuna_converter(id = "to-shape")]
@@ -57,6 +61,10 @@ pub struct ToShape {
 impl ToShape {
     pub fn init(_env: &ModuleEnv) -> Self {
         Self {}
+    }
+
+    pub fn process(&mut self, value: f32, out: &mut Shape) {
+        *out = if value < 0.5 { Shape::Round } else { Shape::Square };
     }
 }
 
