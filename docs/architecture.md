@@ -272,16 +272,15 @@ DAW's buffer callback or by `cpal` directly — that's decided entirely in `{ins
 
 `kahuna-patch` holds what does not depend on how a patch is run: the types of `patch.json`, the interface of the unit
 catalog, and `analyze`, which validates a patch against a catalog and returns its nodes in the order they run, each
-with its lanes and resolved inputs. The code generator of the compiler is the one backend that reads this today. A
-planned engine, which runs a patch without compiling it so that the patch can change while it plays, is to read the
-same result, so both agree on which patches are valid and what they mean. The catalog is built from the library
-manifests in the compiler.
+with its unit, its lanes and resolved inputs. Two backends read this result, the code generator of the compiler and
+the engine (`kahuna-engine`), so both agree on which patches are valid and what they mean. The catalog is built from
+the library manifests in the compiler; `pipeline::load_instrument` returns it with the patch of an instrument.
 
 ## Units at run time
 
 The generated patch calls every unit with its own types. An engine, which runs a patch without compiling it, only
 knows the units when it reads the patch, so it needs them behind one interface. `kahuna_core::dynamic` is that
-interface; the engine itself does not exist yet.
+interface.
 
 - **Adapters.** The unit macros implement `DynamicUnit` for every module, converter and region: it takes the wires of
   a call and calls the typed `process` with them, so a unit is written once for both ways of running it. A value
@@ -298,6 +297,30 @@ interface; the engine itself does not exist yet.
 
 A call does not allocate. The host checks the value types of all connections before it runs them; a wire of the wrong
 type inside a call is a bug of the host and panics.
+
+## Engine
+
+`kahuna-engine` runs a patch without compiling it. The goal is to change a patch while it plays; today the plan is
+fixed when the engine is built, and no command or host uses the engine yet. The code generator stays the way to
+export an instrument.
+
+`Engine::new(patch, registry, env, factory)` takes the analyzed patch and the registry of the units compiled into the
+host. It goes through the nodes in the order they run and creates one wire per output port, the unit instances (one
+per lane, in the order generated code creates them) and one step per node. `Engine` implements `KahunaPatch`, so
+`kahuna-runtime` can run it like a generated `Patch`. A block does not allocate on its own account; units allocate as
+they do in generated code.
+
+What generated code writes into a call, the engine prepares in wires. A default of the patch is a wire with one value.
+A modulated port is a wire with one value per lane, computed before every call. Merges use the function of the wire
+type. Building the engine fails, with the node in the message, if a unit is not in the registry, if the registry and
+the catalog disagree about the ports of a unit, if connected ports have different value types (compared as types, not
+by name), or if a merge gets values that don't implement `Mix`.
+
+**The engine plays the same samples as the generated code.** `kahuna-compiler/tests/engine.rs` compiles generated
+patches into the test and compares both backends bit by bit: the golden instrument, and `engine-features`, a patch
+with nested regions, all kinds of merges, defaults, modulation and noise. Its `expected-patch.rs` is kept like the one
+of the golden instrument. Noise units take their seeds from a counter of the process, so the test renders each backend
+in a process of its own.
 
 ## Runtime
 
@@ -340,6 +363,7 @@ Known limitation: the audio callback and the patch's I/O nodes share the output 
 | `kahuna-unit`         | `#[kahuna_module]`, `#[kahuna_converter]`, `#[kahuna_region]`, `#[kahuna_value_operator]` macros |
 | `kahuna-unit-syntax`  | Parser for unit declarations, shared by the macro and the compiler    |
 | `kahuna-patch`        | Patch format, unit catalog and patch analysis, shared by backends     |
+| `kahuna-engine`       | Runs a patch without compiling it                                     |
 | `kahuna-std`          | Ready-made units, importable like any other library                   |
 | `kahuna-compiler`     | CLI and library: instrument compiler, front end for Kahuna source              |
 | `kahuna-plugin`       | Planned: bridges `{instrument}` to `nice-plug`                        |

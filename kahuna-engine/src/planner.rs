@@ -1,0 +1,374 @@
+//! Turns an analyzed patch into the wires and steps of an engine.
+
+use std::collections::HashMap;
+use std::ops::Range;
+
+use eyre::{bail, ensure, eyre, Result, WrapErr};
+use kahuna_core::dynamic::{Call, Combine, DynamicUnit, Source, UnitDescription, UnitRegistry, Wire, WireType};
+use kahuna_core::io_nodes::IoNodeFactory;
+use kahuna_core::{MidiEvent, ModuleEnv, PortDirection, PortSpecification, StreamKind, ValueType};
+use kahuna_patch::analysis::{AnalyzedNode, AnalyzedPatch, Behavior, BufferRef, Constant, Domain, MergeMode, ResolvedInput};
+use kahuna_patch::catalog::{Arity, CallStyle, ValueKind};
+
+use crate::step::{LaneCall, MergeStep, Modulation, Runner, Step, UnitStep};
+
+/// Goes through the nodes in the order they run, which is also the order their units are created in.
+pub(crate) fn plan(
+    patch: &AnalyzedPatch,
+    registry: &UnitRegistry,
+    env: ModuleEnv,
+    factory: &dyn IoNodeFactory,
+) -> Result<(Vec<Wire>, Vec<Step>)> {
+    let mut planner = Planner {
+        registry,
+        env,
+        factory,
+        region_lanes: patch.regions().into_iter().map(|region| (region.id, region.lanes)).collect(),
+        output_wires: HashMap::new(),
+        wires: Vec::new(),
+        steps: Vec::new(),
+    };
+    for node in &patch.nodes {
+        planner.add_node(node).wrap_err_with(|| format!("while planning node '{}'", node.id))?;
+    }
+    Ok((planner.wires, planner.steps))
+}
+
+struct Planner<'a> {
+    registry: &'a UnitRegistry,
+    env: ModuleEnv,
+    factory: &'a dyn IoNodeFactory,
+    region_lanes: HashMap<String, usize>,
+    /// The wire of every output port, by node id and port name.
+    output_wires: HashMap<(&'a str, &'a str), usize>,
+    wires: Vec<Wire>,
+    steps: Vec<Step>,
+}
+
+/// A unit of the registry, as the planner needs it for any kind of unit.
+struct Unit<'a> {
+    inputs: Vec<InputPort>,
+    /// Name and wire type per output port.
+    outputs: Vec<(&'a str, WireType)>,
+    factory: UnitFactory,
+}
+
+enum UnitFactory {
+    Unit(fn(&ModuleEnv) -> Box<dyn DynamicUnit>),
+    /// With the number of lanes of the region.
+    Region(fn(&ModuleEnv, usize) -> Box<dyn DynamicUnit>, usize),
+    Operator(fn(Call<'_>)),
+}
+
+struct InputPort {
+    name: &'static str,
+    value_type: ValueType,
+    /// `None` for the operand of a value operator, which is a signal or a parameter.
+    kind: Option<StreamKind>,
+}
+
+/// Where one entry of the sources of a call comes from.
+enum Feed<'a> {
+    Unconnected,
+    Output(&'a BufferRef),
+    /// A wire with one lane that holds the default of the port.
+    Constant(usize),
+    Modulated(ModulatedFeed<'a>),
+}
+
+/// A wire with one lane per lane of the node, which is computed before every call.
+struct ModulatedFeed<'a> {
+    wire: usize,
+    start: Box<Feed<'a>>,
+    offsets: Vec<(f32, &'a BufferRef)>,
+}
+
+impl<'a> Planner<'a> {
+    fn add_node(&mut self, node: &'a AnalyzedNode) -> Result<()> {
+        match &node.behavior {
+            Behavior::MidiIn => self.add_midi_in(node),
+            Behavior::AudioOut => self.add_audio_out(node),
+            Behavior::Merge { mode } => self.add_merge(node, *mode),
+            Behavior::Region { .. } | Behavior::Unit { .. } => self.add_unit(node),
+        }
+    }
+
+    fn add_midi_in(&mut self, node: &'a AnalyzedNode) -> Result<()> {
+        let output = self.add_output(only_output(node)?, WireType::events::<MidiEvent>());
+        self.steps.push(Step::MidiIn { node: self.factory.create_midi_in(), output });
+        Ok(())
+    }
+
+    fn add_audio_out(&mut self, node: &'a AnalyzedNode) -> Result<()> {
+        let source = only_source(node)?;
+        let input = self.output_wire(source)?;
+        self.ensure_type(input, ValueType::of::<f32>(), Some(StreamKind::Signal), "in")?;
+        self.steps.push(Step::AudioOut { node: self.factory.create_audio_out(), input });
+        Ok(())
+    }
+
+    fn add_merge(&mut self, node: &'a AnalyzedNode, mode: MergeMode) -> Result<()> {
+        let source = only_source(node)?;
+        let region = source.domain.innermost_region().ok_or_else(|| eyre!("the merge is not fed by a region"))?;
+        ensure!(
+            source.kind != ValueKind::Events || mode == MergeMode::Sum,
+            "merge node '{}' joins events, which cannot be averaged: use the mode 'sum' to collect them",
+            node.id
+        );
+        let region_lanes = self.region_lanes[region];
+        let source_wire = self.output_wire(source)?;
+        let wire_type = self.wires[source_wire].wire_type();
+        let merge = wire_type.merge().ok_or_else(|| {
+            eyre!("merge node '{}' cannot combine values of {}, which does not implement Mix", node.id, source.value_type.name)
+        })?;
+        let output = only_output(node)?;
+        let outer_lanes = self.lane_count(&output.domain);
+        let output = self.add_output(output, wire_type);
+        let combine = match mode {
+            MergeMode::Average => Combine::Average,
+            MergeMode::Sum => Combine::Sum,
+        };
+        self.steps.push(Step::Merge(MergeStep { merge, combine, source: source_wire, output, region_lanes, outer_lanes }));
+        Ok(())
+    }
+
+    fn add_unit(&mut self, node: &'a AnalyzedNode) -> Result<()> {
+        let unit = self.find_unit(node)?;
+        // Constants and modulated values are wires too, and come before the outputs of the node.
+        let feeds = self.add_feeds(node, &unit.inputs)?;
+
+        let first_output = self.wires.len();
+        for (buffer, (_, wire_type)) in node.outputs.iter().zip(&unit.outputs) {
+            self.add_output(buffer, *wire_type);
+        }
+        let outputs = first_output..self.wires.len();
+
+        let run_lanes = self.lane_count(&node.run_domain);
+        let calls = (0..run_lanes)
+            .map(|lane| {
+                let lanes = match unit.factory {
+                    UnitFactory::Region(_, own_lanes) => lane * own_lanes..(lane + 1) * own_lanes,
+                    UnitFactory::Unit(_) | UnitFactory::Operator(_) => lane..lane + 1,
+                };
+                self.lane_call(&feeds, lane, run_lanes, lanes)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let runner = match unit.factory {
+            UnitFactory::Unit(create) => Runner::Instances((0..run_lanes).map(|_| create(&self.env)).collect()),
+            UnitFactory::Region(create, own_lanes) => {
+                Runner::Instances((0..run_lanes).map(|_| create(&self.env, own_lanes)).collect())
+            }
+            UnitFactory::Operator(run) => Runner::Operator(run),
+        };
+
+        self.steps.push(Step::Unit(UnitStep { runner, calls, outputs }));
+        Ok(())
+    }
+
+    /// Looks the unit of a node up and checks that the registry agrees with the analysis on what it is.
+    fn find_unit(&self, node: &'a AnalyzedNode) -> Result<Unit<'a>> {
+        let name = node.unit.as_deref().ok_or_else(|| eyre!("node '{}' has no unit", node.id))?;
+        let description = self.registry.find(name).ok_or_else(|| eyre!("unit '{name}' is not part of this host"))?;
+
+        let unit = match (&node.behavior, description) {
+            (Behavior::Unit { spec }, UnitDescription::Unit { ports, outputs, create })
+                if matches!(spec.call_style, CallStyle::Module | CallStyle::Converter) =>
+            {
+                unit_with_ports(ports, outputs, UnitFactory::Unit(*create))
+            }
+            (Behavior::Region { lanes, .. }, UnitDescription::Region { ports, outputs, create }) => {
+                unit_with_ports(ports, outputs, UnitFactory::Region(*create, *lanes))
+            }
+            (Behavior::Unit { spec }, UnitDescription::Operator { inputs, signal, parameter, run })
+                if matches!(spec.call_style, CallStyle::ValueOperator { .. }) =>
+            {
+                let output = only_output(node)?;
+                let wire_type = if output.kind == ValueKind::Signal { *signal } else { *parameter };
+                Unit {
+                    inputs: inputs
+                        .iter()
+                        .map(|(name, value_type)| InputPort { name, value_type: *value_type, kind: None })
+                        .collect(),
+                    outputs: vec![(output.port_name.as_str(), wire_type)],
+                    factory: UnitFactory::Operator(*run),
+                }
+            }
+            _ => bail!("unit '{name}' of this host is not the kind of unit the catalog says it is"),
+        };
+
+        let same_inputs = unit.inputs.iter().map(|port| port.name).eq(node.inputs.iter().map(|input| input.port.name.as_str()));
+        let same_outputs = unit.outputs.iter().map(|(name, _)| *name).eq(node.outputs.iter().map(|output| output.port_name.as_str()));
+        ensure!(same_inputs && same_outputs, "this host and the catalog disagree on the ports of unit '{name}'");
+        Ok(unit)
+    }
+
+    /// One feed per entry of the sources of a call: one per input port, or one per connection of a
+    /// folded operator.
+    fn add_feeds(&mut self, node: &'a AnalyzedNode, ports: &[InputPort]) -> Result<Vec<Feed<'a>>> {
+        let mut feeds = Vec::new();
+        for (input, port) in node.inputs.iter().zip(ports) {
+            ensure!(
+                input.port.arity != Arity::Variadic || is_folded_operator(&node.behavior),
+                "input '{}' takes a list of values, which the engine does not support",
+                port.name
+            );
+            for connection in &input.connections {
+                let wire = self.output_wire(&connection.source)?;
+                self.ensure_type(wire, port.value_type, port.kind, port.name)?;
+            }
+
+            if !input.modulations.is_empty() {
+                feeds.push(self.add_modulated_feed(node, input, port)?);
+            } else if !input.connections.is_empty() {
+                feeds.extend(input.connections.iter().map(|connection| Feed::Output(&connection.source)));
+            } else if let Some(constant) = input.default {
+                feeds.push(Feed::Constant(self.add_constant(constant, port)?));
+            } else {
+                feeds.push(Feed::Unconnected);
+            }
+        }
+        Ok(feeds)
+    }
+
+    fn add_modulated_feed(&mut self, node: &'a AnalyzedNode, input: &'a ResolvedInput, port: &InputPort) -> Result<Feed<'a>> {
+        ensure!(
+            port.kind == Some(StreamKind::Parameter) && port.value_type.matches(&ValueType::of::<f32>()),
+            "input '{}' cannot be modulated: it is not an f32 parameter",
+            port.name
+        );
+        let start = match (input.connections.first(), input.default) {
+            (Some(connection), _) => Feed::Output(&connection.source),
+            (None, Some(constant)) => Feed::Constant(self.add_constant(constant, port)?),
+            (None, None) => bail!("input '{}' is modulated but has no value to start from", port.name),
+        };
+        for modulation in &input.modulations {
+            let wire = self.output_wire(&modulation.source)?;
+            self.ensure_type(wire, ValueType::of::<f32>(), None, port.name)?;
+        }
+        let wire = self.add_wire(WireType::parameter::<f32>(), self.lane_count(&node.run_domain));
+        let offsets = input.modulations.iter().map(|modulation| (modulation.amount, &modulation.source)).collect();
+        Ok(Feed::Modulated(ModulatedFeed { wire, start: Box::new(start), offsets }))
+    }
+
+    /// The call for the lane `lane` of a node that runs in `run_lanes` lanes.
+    fn lane_call(&self, feeds: &[Feed], lane: usize, run_lanes: usize, lanes: Range<usize>) -> Result<LaneCall> {
+        let mut modulations = Vec::new();
+        let sources = feeds
+            .iter()
+            .map(|feed| match feed {
+                Feed::Modulated(modulated) => {
+                    let target = Source { wire: modulated.wire, lane };
+                    let start = self
+                        .source_of(&modulated.start, lane, run_lanes)?
+                        .ok_or_else(|| eyre!("a modulated input has no value to start from"))?;
+                    let offsets = modulated
+                        .offsets
+                        .iter()
+                        .map(|(amount, buffer)| Ok((*amount, self.source_in_lane(buffer, lane, run_lanes)?)))
+                        .collect::<Result<Vec<_>>>()?;
+                    modulations.push(Modulation { target, start, offsets });
+                    Ok(Some(target))
+                }
+                other => self.source_of(other, lane, run_lanes),
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(LaneCall { sources, lanes, modulations })
+    }
+
+    /// The source of a feed that is not computed.
+    fn source_of(&self, feed: &Feed, lane: usize, run_lanes: usize) -> Result<Option<Source>> {
+        match feed {
+            Feed::Unconnected => Ok(None),
+            Feed::Output(buffer) => self.source_in_lane(buffer, lane, run_lanes).map(Some),
+            Feed::Constant(wire) => Ok(Some(Source { wire: *wire, lane: 0 })),
+            Feed::Modulated(_) => bail!("a modulated value cannot be the start of another one"),
+        }
+    }
+
+    /// The lane of `buffer` that lane `lane` of a node with `run_lanes` lanes reads. A node reads buffers of
+    /// its own regions or of outer ones, and the lanes of nested regions lie next to each other, so every
+    /// lane of the buffer serves a run of consecutive lanes of the node.
+    fn source_in_lane(&self, buffer: &BufferRef, lane: usize, run_lanes: usize) -> Result<Source> {
+        let wire = self.output_wire(buffer)?;
+        Ok(Source { wire, lane: lane / (run_lanes / self.lane_count(&buffer.domain)) })
+    }
+
+    fn add_constant(&mut self, constant: Constant, port: &InputPort) -> Result<usize> {
+        let (wire_type, value_type) = match constant {
+            Constant::Number(_) => (WireType::parameter::<f32>(), ValueType::of::<f32>()),
+            Constant::Bool(_) => (WireType::parameter::<bool>(), ValueType::of::<bool>()),
+        };
+        ensure!(port.value_type.matches(&value_type), "the default of input '{}' has the wrong type", port.name);
+        let wire = self.add_wire(wire_type, 1);
+        match constant {
+            Constant::Number(number) => self.wires[wire].parameters_mut::<f32>()[0] = number,
+            Constant::Bool(flag) => self.wires[wire].parameters_mut::<bool>()[0] = flag,
+        }
+        Ok(wire)
+    }
+
+    fn add_output(&mut self, buffer: &'a BufferRef, wire_type: WireType) -> usize {
+        let wire = self.add_wire(wire_type, self.lane_count(&buffer.domain));
+        self.output_wires.insert((&buffer.node_id, &buffer.port_name), wire);
+        wire
+    }
+
+    fn add_wire(&mut self, wire_type: WireType, lanes: usize) -> usize {
+        self.wires.push(wire_type.create(lanes, self.env.max_buffer_size));
+        self.wires.len() - 1
+    }
+
+    fn output_wire(&self, buffer: &BufferRef) -> Result<usize> {
+        self.output_wires
+            .get(&(buffer.node_id.as_str(), buffer.port_name.as_str()))
+            .copied()
+            .ok_or_else(|| eyre!("'{}.{}' has not run yet", buffer.node_id, buffer.port_name))
+    }
+
+    /// The analysis compares types by name; this compares the types themselves.
+    fn ensure_type(&self, wire: usize, value_type: ValueType, kind: Option<StreamKind>, port: &str) -> Result<()> {
+        let provided = self.wires[wire].wire_type();
+        let kind_fits = match kind {
+            Some(kind) => provided.kind == kind,
+            None => provided.kind != StreamKind::Event,
+        };
+        ensure!(
+            kind_fits && provided.value_type.matches(&value_type),
+            "type mismatch on input '{port}': it is connected to a {:?} of {}",
+            provided.kind,
+            (provided.value_type.canonical_path)()
+        );
+        Ok(())
+    }
+
+    fn lane_count(&self, domain: &Domain) -> usize {
+        domain.path().iter().map(|region| self.region_lanes[region]).product()
+    }
+}
+
+fn unit_with_ports<'a>(ports: &'static [PortSpecification], outputs: &[WireType], factory: UnitFactory) -> Unit<'a> {
+    let ports_of = |direction: PortDirection| ports.iter().filter(move |port| port.direction == direction);
+    Unit {
+        inputs: ports_of(PortDirection::Input)
+            .map(|port| InputPort { name: port.name, value_type: port.value_type, kind: Some(port.stream_kind) })
+            .collect(),
+        outputs: ports_of(PortDirection::Output).map(|port| port.name).zip(outputs.iter().copied()).collect(),
+        factory,
+    }
+}
+
+fn is_folded_operator(behavior: &Behavior) -> bool {
+    matches!(behavior, Behavior::Unit { spec } if matches!(spec.call_style, CallStyle::ValueOperator { fold: true }))
+}
+
+fn only_output(node: &AnalyzedNode) -> Result<&BufferRef> {
+    node.outputs.first().ok_or_else(|| eyre!("node '{}' has no output port", node.id))
+}
+
+fn only_source(node: &AnalyzedNode) -> Result<&BufferRef> {
+    node.inputs
+        .first()
+        .and_then(|input| input.connections.first())
+        .map(|connection| &connection.source)
+        .ok_or_else(|| eyre!("node '{}' has no connected input", node.id))
+}

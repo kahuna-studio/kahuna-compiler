@@ -1,0 +1,133 @@
+//! What an engine does in one block. Nothing here allocates.
+//!
+//! A step writes wires that come after every wire it reads, since the wires are created in the order the
+//! nodes run. Splitting the wires at the first one a step writes therefore gives it its inputs and its
+//! outputs at the same time.
+
+use std::ops::Range;
+
+use kahuna_core::dynamic::{Call, Combine, DynamicUnit, Inputs, Merge, Source, Wire};
+use kahuna_core::io_nodes::{AudioOutputNode, MidiInputNode};
+use kahuna_core::{MidiEvent, StreamKind};
+
+/// One node of the patch, in one block.
+pub(crate) enum Step {
+    MidiIn { node: Box<dyn MidiInputNode>, output: usize },
+    /// The input is a signal outside of all regions.
+    AudioOut { node: Box<dyn AudioOutputNode>, input: usize },
+    Unit(UnitStep),
+    Merge(MergeStep),
+}
+
+/// A module, converter, region or value operator.
+pub(crate) struct UnitStep {
+    pub runner: Runner,
+    /// One call for every lane the node runs in.
+    pub calls: Vec<LaneCall>,
+    /// The wires of the output ports, in port order.
+    pub outputs: Range<usize>,
+}
+
+pub(crate) enum Runner {
+    /// One instance per call.
+    Instances(Vec<Box<dyn DynamicUnit>>),
+    /// A value operator, which has no instance.
+    Operator(fn(Call<'_>)),
+}
+
+pub(crate) struct LaneCall {
+    pub sources: Vec<Option<Source>>,
+    /// The lanes of the outputs this call writes.
+    pub lanes: Range<usize>,
+    /// Values to compute before the call, which `sources` refers to.
+    pub modulations: Vec<Modulation>,
+}
+
+/// `start + amount * source + ..` for one lane of a modulated `f32` parameter.
+pub(crate) struct Modulation {
+    pub target: Source,
+    pub start: Source,
+    pub offsets: Vec<(f32, Source)>,
+}
+
+/// Combines the lanes of a region, once for every lane of the regions around it.
+pub(crate) struct MergeStep {
+    pub merge: fn(Merge<'_>),
+    pub combine: Combine,
+    pub source: usize,
+    pub output: usize,
+    pub region_lanes: usize,
+    pub outer_lanes: usize,
+}
+
+impl Step {
+    pub fn run(&mut self, wires: &mut [Wire], frames: usize) {
+        match self {
+            Step::MidiIn { node, output } => node.process(&mut wires[*output].events_mut::<MidiEvent>()[0]),
+            Step::AudioOut { node, input } => {
+                let samples = &wires[*input].signal::<f32>().lane(0)[..frames];
+                node.process(samples, samples);
+            }
+            Step::Unit(step) => step.run(wires, frames),
+            Step::Merge(step) => step.run(wires, frames),
+        }
+    }
+}
+
+impl UnitStep {
+    fn run(&mut self, wires: &mut [Wire], frames: usize) {
+        for (index, call) in self.calls.iter().enumerate() {
+            for modulation in &call.modulations {
+                modulation.apply(wires, frames);
+            }
+            let (earlier, rest) = wires.split_at_mut(self.outputs.start);
+            let unit_call = Call {
+                inputs: Inputs { sources: &call.sources, wires: earlier },
+                outputs: &mut rest[..self.outputs.len()],
+                lanes: call.lanes.clone(),
+                frames,
+            };
+            match &mut self.runner {
+                Runner::Instances(instances) => instances[index].run(unit_call),
+                Runner::Operator(run) => run(unit_call),
+            }
+        }
+    }
+}
+
+impl Modulation {
+    fn apply(&self, wires: &mut [Wire], frames: usize) {
+        let (earlier, rest) = wires.split_at_mut(self.target.wire);
+        let start = block_value(earlier, self.start, frames);
+        let value = self
+            .offsets
+            .iter()
+            .fold(start, |value, (amount, source)| value + amount * block_value(earlier, *source, frames));
+        rest[0].parameters_mut::<f32>()[self.target.lane] = value;
+    }
+}
+
+/// The value of a parameter, or of a signal at the start of the block.
+fn block_value(wires: &[Wire], source: Source, frames: usize) -> f32 {
+    let wire = &wires[source.wire];
+    match wire.kind() {
+        StreamKind::Signal => wire.signal::<f32>().lane(source.lane)[..frames].first().copied().unwrap_or_default(),
+        _ => wire.parameters::<f32>()[source.lane],
+    }
+}
+
+impl MergeStep {
+    fn run(&self, wires: &mut [Wire], frames: usize) {
+        let (earlier, rest) = wires.split_at_mut(self.output);
+        for lane in 0..self.outer_lanes {
+            (self.merge)(Merge {
+                source: &earlier[self.source],
+                lanes: lane * self.region_lanes..(lane + 1) * self.region_lanes,
+                output: &mut rest[0],
+                lane,
+                combine: self.combine,
+                frames,
+            });
+        }
+    }
+}

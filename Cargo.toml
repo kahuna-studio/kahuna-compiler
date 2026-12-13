@@ -3,6 +3,7 @@ members = [
     "kahuna-compiler",
     "golden_output",
     "kahuna-core",
+    "kahuna-engine",
     "kahuna-unit",
     "kahuna-patch",
     "kahuna-runtime",

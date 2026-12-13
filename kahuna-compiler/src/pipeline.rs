@@ -12,6 +12,7 @@ use crate::compilation_steps::crate_writer::crate_writer::{clean_project, crate_
 use crate::compilation_steps::instrument_file_parser::instrument_metadata::InstrumentMetadata;
 use crate::compilation_steps::library_resolver::library_resolver::{resolve_libraries, ResolvedLibraries};
 use crate::compilation_steps::patch_code_generator::patch_code_generator::generate_patch_source;
+use kahuna_patch::catalog::StaticCatalog;
 use kahuna_patch::patch_graph::PatchGraph;
 
 /// The file in the instrument directory that holds the patch.
@@ -40,6 +41,30 @@ pub struct GeneratedCrate {
   pub crate_dir: PathBuf,
   /// Units patches can't use yet, with the reason. Warnings, not errors.
   pub unsupported_units: Vec<String>,
+}
+
+#[derive(Debug)]
+pub struct LoadedInstrument {
+  /// The name from instrument.toml.
+  pub instrument_name: String,
+  pub graph: PatchGraph,
+  /// The units the patch can use.
+  pub catalog: StaticCatalog,
+  /// Units patches can't use yet, with the reason. Warnings, not errors.
+  pub unsupported_units: Vec<String>,
+}
+
+/// Reads the patch of an instrument and builds its unit catalog, without generating code: what a backend
+/// that runs the patch needs for `kahuna_patch::analysis::analyze`. It treats `output_dir` like
+/// `generate_instrument_patch`. The patch is parsed, not validated.
+pub fn load_instrument(instrument_dir: &Path, output_dir: &Path) -> Result<LoadedInstrument> {
+  let inputs = read_inputs(instrument_dir, output_dir)?;
+  Ok(LoadedInstrument {
+    instrument_name: inputs.metadata.name,
+    graph: inputs.graph,
+    catalog: inputs.resolved.catalog,
+    unsupported_units: inputs.resolved.unsupported_units,
+  })
 }
 
 /// Reads `instrument.toml` and `patch.json` from the instrument directory, builds the unit catalog,
@@ -132,16 +157,26 @@ struct CompiledPatch {
 }
 
 fn compile_patch(instrument_dir: &Path, output_dir: &Path) -> Result<CompiledPatch> {
+  let Inputs { metadata, graph, resolved } = read_inputs(instrument_dir, output_dir)?;
+  let source = generate_patch_source(&graph, &resolved.catalog)
+    .wrap_err_with(|| format!("Cannot compile {}", instrument_dir.join(PATCH_FILE).display()))?;
+  Ok(CompiledPatch { metadata, source, resolved })
+}
+
+struct Inputs {
+  metadata: InstrumentMetadata,
+  graph: PatchGraph,
+  resolved: ResolvedLibraries,
+}
+
+fn read_inputs(instrument_dir: &Path, output_dir: &Path) -> Result<Inputs> {
   let metadata = InstrumentMetadata::from_file(&instrument_dir.join(INSTRUMENT_FILE))?;
-  let patch_path = instrument_dir.join(PATCH_FILE);
-  let graph = read_patch_graph(&patch_path)?;
+  let graph = read_patch_graph(&instrument_dir.join(PATCH_FILE))?;
 
   // inputs are read and parsed: from here on the output directory is ours to change
   clean_project(&crate_dir(output_dir))?;
   let resolved = resolve_libraries(&metadata, output_dir)?;
-  let source = generate_patch_source(&graph, &resolved.catalog)
-    .wrap_err_with(|| format!("Cannot compile {}", patch_path.display()))?;
-  Ok(CompiledPatch { metadata, source, resolved })
+  Ok(Inputs { metadata, graph, resolved })
 }
 
 fn read_patch_graph(path: &Path) -> Result<PatchGraph> {

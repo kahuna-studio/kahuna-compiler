@@ -102,6 +102,8 @@ pub struct ResolvedInput {
 #[derive(Debug, Clone)]
 pub struct AnalyzedNode {
   pub id: String,
+  /// The unit of the node as the patch refers to it, e.g. `kahuna-std/adsr`. `None` for interfaces and merges.
+  pub unit: Option<String>,
   pub behavior: Behavior,
   pub run_domain: Domain,
   pub inputs: Vec<ResolvedInput>,
@@ -190,6 +192,7 @@ fn analyze_node(
 
   Ok(AnalyzedNode {
     id: node.id().to_string(),
+    unit: unit_of(node),
     behavior,
     run_domain,
     inputs,
@@ -240,6 +243,14 @@ fn behavior_of(node: &Node, catalog: &dyn UnitCatalog) -> Result<Behavior> {
       }),
       other => bail!("merge mode '{other}' is not supported (expected 'average' or 'sum')"),
     },
+  }
+}
+
+fn unit_of(node: &Node) -> Option<String> {
+  match node {
+    Node::Module { unit, .. } | Node::Converter { unit, .. } | Node::Operator { unit, .. } => Some(unit.clone()),
+    Node::Region { region, .. } => Some(region.clone()),
+    Node::Interface { .. } | Node::Merge { .. } => None,
   }
 }
 

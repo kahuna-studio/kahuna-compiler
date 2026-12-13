@@ -1269,6 +1269,7 @@ dependencies = [
  "indexmap",
  "jsonschema",
  "kahuna-core",
+ "kahuna-engine",
  "kahuna-patch",
  "kahuna-std",
  "kahuna-unit-syntax",
@@ -1292,6 +1293,15 @@ name = "kahuna-core"
 version = "0.1.0"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "kahuna-engine"
+version = "0.1.0"
+dependencies = [
+ "eyre",
+ "kahuna-core",
+ "kahuna-patch",
 ]
 
 [[package]]

@@ -1,0 +1,9 @@
+[package]
+name = "kahuna-engine"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+eyre = "0.6.14"
+kahuna-core = { path = "../kahuna-core" }
+kahuna-patch = { path = "../kahuna-patch" }
