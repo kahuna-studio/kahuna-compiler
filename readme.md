@@ -157,6 +157,7 @@ must exit with `Error: …` and status 1, never with a panic.
 | `kahuna-core`        | Unit and patch abstractions, stream and port types              |
 | `kahuna-unit`        | The `#[kahuna_*]` attribute macros                              |
 | `kahuna-unit-syntax` | Parser for unit declarations, shared by macros and compiler     |
+| `kahuna-patch`       | Patch format, unit catalog and patch analysis                   |
 | `kahuna-std`         | Standard unit library                                           |
 | `kahuna-runtime`     | Starts and stops an instrument on audio (cpal) and MIDI (midir) devices |
 | `golden_output`      | Hand-written instrument that the generated code is compared to  |

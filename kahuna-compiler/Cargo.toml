@@ -25,6 +25,7 @@ quote = "1.0.47"
 syn = { version = "3.0.4", features = ["full"] }
 prettyplease = "0.3.0"
 kahuna-core = { path = "../kahuna-core" }
+kahuna-patch = { path = "../kahuna-patch" }
 kahuna-unit-syntax = { path = "../kahuna-unit-syntax" }
 schemars = "1.2.3"
 

@@ -267,6 +267,15 @@ doesn't break anything.
 **IO nodes are the one thing that varies between targets.** `{instrument}` never knows whether it's driven by a
 DAW's buffer callback or by `cpal` directly — that's decided entirely in `{instrument}-plugin`.
 
+## Patch analysis
+
+`kahuna-patch` holds what does not depend on how a patch is run: the types of `patch.json`, the interface of the unit
+catalog, and `analyze`, which validates a patch against a catalog and returns its nodes in the order they run, each
+with its lanes and resolved inputs. The code generator of the compiler is the one backend that reads this today. A
+planned engine, which runs a patch without compiling it so that the patch can change while it plays, is to read the
+same result, so both agree on which patches are valid and what they mean. The catalog is built from the library
+manifests in the compiler.
+
 ## Runtime
 
 `kahuna-runtime` runs a compiled `Patch` on the audio output and MIDI input of the system. It has two layers, so
@@ -307,6 +316,7 @@ Known limitation: the audio callback and the patch's I/O nodes share the output 
 | `kahuna-core`         | Module, port, and patch abstractions                                  |
 | `kahuna-unit`         | `#[kahuna_module]`, `#[kahuna_converter]`, `#[kahuna_region]`, `#[kahuna_value_operator]` macros |
 | `kahuna-unit-syntax`  | Parser for unit declarations, shared by the macro and the compiler    |
+| `kahuna-patch`        | Patch format, unit catalog and patch analysis, shared by backends     |
 | `kahuna-std`          | Ready-made units, importable like any other library                   |
 | `kahuna-compiler`     | CLI and library: instrument compiler, front end for Kahuna source              |
 | `kahuna-plugin`       | Planned: bridges `{instrument}` to `nice-plug`                        |

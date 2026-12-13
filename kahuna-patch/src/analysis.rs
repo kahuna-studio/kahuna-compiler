@@ -1,7 +1,7 @@
 use eyre::{bail, ensure, eyre, Result, WrapErr};
 use std::collections::{HashMap, HashSet};
-use crate::compilation_steps::patch_code_generator::catalog::{Arity, CallStyle, PortSpec, UnitCatalog, UnitSpec, ValueKind, ValueType};
-use crate::compilation_steps::patch_file_parser::patch_graph::{DefaultValue, Edge, Node, PatchGraph, PlacedNode, PortRef};
+use crate::catalog::{Arity, CallStyle, PortSpec, UnitCatalog, UnitSpec, ValueKind, ValueType};
+use crate::patch_graph::{DefaultValue, Edge, Node, PatchGraph, PlacedNode, PortRef};
 
 /// Where a buffer or a node lives: once for the whole patch, or once per lane of the regions it is in.
 /// `path` lists those regions, the outermost first. The lanes of nested regions lie next to each other:

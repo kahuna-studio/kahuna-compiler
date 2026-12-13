@@ -11,7 +11,7 @@ use salsa::Storage;
 use std::cell::RefCell;
 use std::path::PathBuf;
 use crate::compilation_steps::patch_code_parser::graph::PatchGraph as CodeParserPatchGraph;
-use crate::compilation_steps::patch_file_parser::patch_graph::PatchGraph;
+use kahuna_patch::patch_graph::PatchGraph;
 use crate::compilation_steps::patch_code_parser::parse_patch_code;
 use crate::inputs::{File, Workspace};
 use crate::diagnostics::{Diagnostic, Log};

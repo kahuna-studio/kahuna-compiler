@@ -1,9 +1,9 @@
-use crate::compilation_steps::patch_code_generator::analysis::{analyze, rust_name, AnalyzedNode, AnalyzedPatch, Behavior, BufferRef, Connection, Constant, Domain, MergeMode, ResolvedInput};
-use crate::compilation_steps::patch_code_generator::catalog::{Arity, CallStyle, UnitCatalog, UnitSpec, ValueKind};
+use kahuna_patch::analysis::{analyze, rust_name, AnalyzedNode, AnalyzedPatch, Behavior, BufferRef, Connection, Constant, Domain, MergeMode, ResolvedInput};
+use kahuna_patch::catalog::{Arity, CallStyle, UnitCatalog, UnitSpec, ValueKind};
 use eyre::{bail, ensure, eyre, Result, WrapErr};
 use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote};
-use crate::compilation_steps::patch_file_parser::patch_graph::PatchGraph;
+use kahuna_patch::patch_graph::PatchGraph;
 
 pub fn generate_patch_source(graph: &PatchGraph, catalog: &dyn UnitCatalog) -> Result<String> {
   let patch = analyze(graph, catalog)?;
@@ -784,8 +784,8 @@ fn parse_path(path: &str) -> Result<syn::Path> {
 mod tests {
   use super::*;
   use crate::compilation_steps::library_resolver::library_resolver::test_support::std_catalog;
-  use crate::compilation_steps::patch_code_generator::catalog::{PortSpec, StaticCatalog, ValueType};
-  use crate::compilation_steps::patch_file_parser::patch_graph::PatchGraph;
+  use kahuna_patch::catalog::{PortSpec, StaticCatalog, ValueType};
+  use kahuna_patch::patch_graph::PatchGraph;
 
   const SINE_PATCH: &str = r#"
 {

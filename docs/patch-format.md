@@ -93,6 +93,6 @@ and is not checked against a value.
 
 ## Changing the format
 
-A change to the structure is a change to the types in `patch_graph.rs`; regenerate the schema and commit it with the
+A change to the structure is a change to the types in `kahuna-patch/src/patch_graph.rs`; regenerate the schema and commit it with the
 change. A change to a rule belongs into this page. The old `poly` node, which a region replaced, is rejected with a
 message that names the new form, so a patch in an outdated format fails loudly and does not run differently.

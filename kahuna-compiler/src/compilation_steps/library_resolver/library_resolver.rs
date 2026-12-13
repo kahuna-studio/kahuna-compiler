@@ -23,7 +23,7 @@ use crate::compilation_steps::instrument_file_parser::instrument_metadata::Instr
 use crate::compilation_steps::library_manifest_generator::library_manifest::{
   LibraryManifest, PortDirection, PortEntry, StreamType, UnitEntry, UnitKind, FORMAT_VERSION, LIBRARY_MANIFEST_FILE,
 };
-use crate::compilation_steps::patch_code_generator::catalog::{
+use kahuna_patch::catalog::{
   Arity, CallStyle, PortSpec, StaticCatalog, UnitSpec, ValueKind, ValueType,
 };
 
@@ -384,7 +384,7 @@ pub mod test_support {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::compilation_steps::patch_code_generator::catalog::UnitCatalog;
+  use kahuna_patch::catalog::UnitCatalog;
 
   fn metadata() -> InstrumentMetadata {
     InstrumentMetadata::from_str("name = \"bare-synth\"\nvendor = \"Kahuna Studio\"\nversion = \"0.1.0\"\n").unwrap()

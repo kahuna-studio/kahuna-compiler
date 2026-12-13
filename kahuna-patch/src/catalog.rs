@@ -92,7 +92,6 @@ pub struct UnitSpec {
   /// library and an underscore as prefix where two libraries have a unit with that id
   /// (`self_sine`, `kahuna-std_sine`).
   // Read by the IDE; the compiler itself only resolves it.
-  #[allow(dead_code)]
   pub short_name: String,
   pub type_path: String,
   pub call_style: CallStyle,

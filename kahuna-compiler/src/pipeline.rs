@@ -12,7 +12,7 @@ use crate::compilation_steps::crate_writer::crate_writer::{clean_project, crate_
 use crate::compilation_steps::instrument_file_parser::instrument_metadata::InstrumentMetadata;
 use crate::compilation_steps::library_resolver::library_resolver::{resolve_libraries, ResolvedLibraries};
 use crate::compilation_steps::patch_code_generator::patch_code_generator::generate_patch_source;
-use crate::compilation_steps::patch_file_parser::patch_graph::PatchGraph;
+use kahuna_patch::patch_graph::PatchGraph;
 
 /// The file in the instrument directory that holds the patch.
 pub const PATCH_FILE: &str = "patch.json";
