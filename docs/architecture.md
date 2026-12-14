@@ -300,13 +300,12 @@ type inside a call is a bug of the host and panics.
 
 ## Engine
 
-`kahuna-engine` runs a patch without compiling it. The goal is to change a patch while it plays; today the plan is
-fixed when the engine is built, and no command or host uses the engine yet. The code generator stays the way to
-export an instrument.
+`kahuna-engine` runs a patch without compiling it, and changes the patch while it plays. No command or host uses the
+engine yet. The code generator stays the way to export an instrument.
 
 `Engine::new(patch, registry, env, factory)` takes the analyzed patch and the registry of the units compiled into the
-host. It goes through the nodes in the order they run and creates one wire per output port, the unit instances (one
-per lane, in the order generated code creates them) and one step per node. `Engine` implements `KahunaPatch`, so
+host. It goes through the nodes in the order they run and builds a schedule: one wire per output port, the unit
+instances (one per lane, in the order generated code creates them) and one step per node. `Engine` implements `KahunaPatch`, so
 `kahuna-runtime` can run it like a generated `Patch`. A block does not allocate on its own account; units allocate as
 they do in generated code.
 
@@ -321,6 +320,27 @@ patches into the test and compares both backends bit by bit: the golden instrume
 with nested regions, all kinds of merges, defaults, modulation and noise. Its `expected-patch.rs` is kept like the one
 of the golden instrument. Noise units take their seeds from a counter of the process, so the test renders each backend
 in a process of its own.
+
+### Changing the patch while it plays
+
+`Engine::editable(patch, registry, env, factory)` returns the engine for the audio thread and an `Editor` for a
+control thread. `Editor::update(patch)` builds the schedule of the new patch and sends it to the engine, which takes
+it over before its next block and sends the replaced one back.
+
+- **Instances stay.** A node is the same as before if it has the same id and unit and is in the same regions with the
+  same numbers of lanes (for a region, its own as well). It keeps its instances, and the values of its output wires,
+  since a unit need not write an output that did not change; no state is copied. Interfaces are kept by their id too.
+  Every other node gets new instances, so changing the lane count of a region starts the voices inside it anew.
+  Anything else (connections, defaults, amounts, merge modes, the order of the nodes) changes without new instances.
+- **The audio thread neither allocates nor frees.** The new schedule has empty places for what stays, and the engine
+  swaps those in from the old one. Removed instances go back to the editor inside the replaced schedule and are
+  dropped by its next `update` or `free_retired`. Both queues hold `MAX_PENDING_UPDATES` schedules; while the engine
+  does not process, further updates fail. Only if the editor is dropped with changes still waiting does the engine
+  free the schedules it replaces.
+- **An error changes nothing.** If the schedule cannot be built, the engine goes on with the one it has.
+- A removed audio output gets one empty block, so its device does not go on playing the last one.
+
+There is no ramp between the old and the new schedule, so a change of what reaches the audio output can click.
 
 ## Runtime
 

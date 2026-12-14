@@ -6,15 +6,16 @@
 
 use std::ops::Range;
 
-use kahuna_core::dynamic::{Call, Combine, DynamicUnit, Inputs, Merge, Source, Wire};
-use kahuna_core::io_nodes::{AudioOutputNode, MidiInputNode};
+use kahuna_core::dynamic::{Call, Combine, Inputs, Merge, Source, Wire};
 use kahuna_core::{MidiEvent, StreamKind};
+
+use crate::schedule::Instance;
 
 /// One node of the patch, in one block.
 pub(crate) enum Step {
-    MidiIn { node: Box<dyn MidiInputNode>, output: usize },
+    MidiIn { instance: usize, output: usize },
     /// The input is a signal outside of all regions.
-    AudioOut { node: Box<dyn AudioOutputNode>, input: usize },
+    AudioOut { instance: usize, input: usize },
     Unit(UnitStep),
     Merge(MergeStep),
 }
@@ -29,8 +30,8 @@ pub(crate) struct UnitStep {
 }
 
 pub(crate) enum Runner {
-    /// One instance per call.
-    Instances(Vec<Box<dyn DynamicUnit>>),
+    /// One instance per call, in the slots from this one on.
+    Instances(usize),
     /// A value operator, which has no instance.
     Operator(fn(Call<'_>)),
 }
@@ -61,21 +62,25 @@ pub(crate) struct MergeStep {
 }
 
 impl Step {
-    pub fn run(&mut self, wires: &mut [Wire], frames: usize) {
+    pub fn run(&mut self, wires: &mut [Wire], instances: &mut [Instance], frames: usize) {
         match self {
-            Step::MidiIn { node, output } => node.process(&mut wires[*output].events_mut::<MidiEvent>()[0]),
-            Step::AudioOut { node, input } => {
+            Step::MidiIn { instance, output } => {
+                let Instance::MidiIn(node) = &mut instances[*instance] else { unreachable!("the slot holds a MIDI input") };
+                node.process(&mut wires[*output].events_mut::<MidiEvent>()[0]);
+            }
+            Step::AudioOut { instance, input } => {
+                let Instance::AudioOut(node) = &mut instances[*instance] else { unreachable!("the slot holds an audio output") };
                 let samples = &wires[*input].signal::<f32>().lane(0)[..frames];
                 node.process(samples, samples);
             }
-            Step::Unit(step) => step.run(wires, frames),
+            Step::Unit(step) => step.run(wires, instances, frames),
             Step::Merge(step) => step.run(wires, frames),
         }
     }
 }
 
 impl UnitStep {
-    fn run(&mut self, wires: &mut [Wire], frames: usize) {
+    fn run(&mut self, wires: &mut [Wire], instances: &mut [Instance], frames: usize) {
         for (index, call) in self.calls.iter().enumerate() {
             for modulation in &call.modulations {
                 modulation.apply(wires, frames);
@@ -87,8 +92,11 @@ impl UnitStep {
                 lanes: call.lanes.clone(),
                 frames,
             };
-            match &mut self.runner {
-                Runner::Instances(instances) => instances[index].run(unit_call),
+            match self.runner {
+                Runner::Instances(first) => {
+                    let Instance::Unit(unit) = &mut instances[first + index] else { unreachable!("the slot holds a unit") };
+                    unit.run(unit_call);
+                }
                 Runner::Operator(run) => run(unit_call),
             }
         }

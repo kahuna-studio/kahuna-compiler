@@ -1,13 +1,17 @@
-//! The engine plays a patch with the same samples as the code generated for it. The fixtures are what
-//! the code generator writes, compiled into this test.
+//! The engine plays a patch with the same samples as the code generated for it, also while the patch is
+//! being edited, as long as the edits don't change the sound. The fixtures are what the code generator
+//! writes, compiled into this test.
 //!
 //! Noise units take their seeds from a counter of the process, in the order they are created. To give
 //! both backends the same seeds, every rendering runs in a process of its own: the test starts itself
 //! again and names the backend in an environment variable.
 
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use kahuna_compiler::pipeline::{generate_instrument_crate, load_instrument, LoadedInstrument};
@@ -15,8 +19,8 @@ use kahuna_core::dynamic::UnitRegistry;
 use kahuna_core::io_nodes::{AudioInputNode, AudioOutputNode, IoNodeFactory, MidiInputNode, MidiOutputNode};
 use kahuna_core::patch::KahunaPatch;
 use kahuna_core::{MidiEvent, ModuleEnv};
-use kahuna_engine::Engine;
-use kahuna_patch::analysis::analyze;
+use kahuna_engine::{Editor, Engine, MAX_PENDING_UPDATES};
+use kahuna_patch::analysis::{analyze, AnalyzedPatch};
 
 include!("fixtures/registry/kahuna-std.rs");
 
@@ -46,6 +50,91 @@ fn the_engine_plays_every_kind_of_node_like_the_generated_code() {
     assert_same_samples("the_engine_plays_every_kind_of_node_like_the_generated_code", "engine-features", |factory| {
         Box::new(engine_features::Patch::new(ENV.sample_rate, ENV.max_buffer_size, factory))
     });
+}
+
+#[test]
+fn a_change_of_an_unrelated_node_does_not_change_the_golden_synth() {
+    assert_same_samples_while_editing("a_change_of_an_unrelated_node_does_not_change_the_golden_synth", "golden-synth", |factory| {
+        Box::new(golden_synth::Patch::new(ENV.sample_rate, ENV.max_buffer_size, factory))
+    });
+}
+
+#[test]
+fn a_change_of_an_unrelated_node_does_not_change_any_kind_of_node() {
+    assert_same_samples_while_editing("a_change_of_an_unrelated_node_does_not_change_any_kind_of_node", "engine-features", |factory| {
+        Box::new(engine_features::Patch::new(ENV.sample_rate, ENV.max_buffer_size, factory))
+    });
+}
+
+#[test]
+fn a_changed_lane_count_starts_new_voices() {
+    let devices = Devices::default();
+    let (mut engine, mut editor) = editable_engine("golden-synth", &devices);
+    devices.midi.lock().unwrap().push(MidiEvent::NoteOn { note: 60, velocity: 100 });
+    assert!(peak_of_block(&mut engine, &devices) > 0.0);
+
+    editor.update(&patch_of("golden-synth", |patch| patch.replace(r#""lanes": 8"#, r#""lanes": 4"#))).unwrap();
+
+    assert_eq!(peak_of_block(&mut engine, &devices), 0.0);
+}
+
+#[test]
+fn a_change_with_an_error_leaves_the_engine_playing() {
+    let devices = Devices::default();
+    let (mut engine, mut editor) = editable_engine("golden-synth", &devices);
+    devices.midi.lock().unwrap().push(MidiEvent::NoteOn { note: 60, velocity: 100 });
+    assert!(peak_of_block(&mut engine, &devices) > 0.0);
+    let averaged_events = patch_of("engine-features", |patch| {
+        patch.replace(r#""id": "merge_events", "kind": "merge", "mode": "sum""#, r#""id": "merge_events", "kind": "merge", "mode": "average""#)
+    });
+
+    let error = editor.update(&averaged_events).unwrap_err();
+
+    assert!(format!("{error:#}").contains("cannot be averaged"), "{error:#}");
+    assert!(peak_of_block(&mut engine, &devices) > 0.0);
+}
+
+#[test]
+fn a_removed_audio_output_is_given_an_empty_block() {
+    let devices = Devices::default();
+    let (mut engine, mut editor) = editable_engine("golden-synth", &devices);
+    engine.process(256);
+    assert_eq!(*devices.last_block.lock().unwrap(), 256);
+
+    editor.update(&analyze(&r#"{ "nodes": [], "edges": [] }"#.parse().unwrap(), &load_golden_synth().catalog).unwrap()).unwrap();
+    engine.process(256);
+
+    assert_eq!(*devices.last_block.lock().unwrap(), 0);
+}
+
+#[test]
+fn changes_wait_for_the_engine_only_up_to_a_limit() {
+    let devices = Devices::default();
+    let (mut engine, mut editor) = editable_engine("golden-synth", &devices);
+    let patch = patch_of("golden-synth", |patch| patch.to_string());
+    for _ in 0..MAX_PENDING_UPDATES {
+        editor.update(&patch).unwrap();
+    }
+
+    let error = editor.update(&patch).unwrap_err();
+
+    assert!(error.to_string().contains("is it running?"), "{error}");
+    engine.process(256);
+    editor.update(&patch).unwrap();
+}
+
+#[test]
+fn taking_over_a_change_neither_allocates_nor_frees() {
+    let devices = Devices::default();
+    let (mut engine, mut editor) = editable_engine("golden-synth", &devices);
+    devices.audio.lock().unwrap().reserve(4096);
+    devices.midi.lock().unwrap().push(MidiEvent::NoteOn { note: 60, velocity: 100 });
+    engine.process(256);
+    editor.update(&patch_of("golden-synth", |patch| patch.replace(r#""lanes": 8"#, r#""lanes": 4"#))).unwrap();
+
+    let calls = allocator_calls(|| engine.process(256));
+
+    assert_eq!(calls, 0);
 }
 
 #[test]
@@ -82,6 +171,15 @@ fn averaging_events_is_reported() {
 /// Compares the output of the engine with the output of the generated `Patch`. `test` is the name of
 /// the calling test, which is run again for each backend.
 fn assert_same_samples(test: &str, instrument: &str, build_generated: BuildGenerated) {
+    compare_with_generated(test, "engine", instrument, build_generated);
+}
+
+/// As [`assert_same_samples`], with an engine whose patch is edited while it plays.
+fn assert_same_samples_while_editing(test: &str, instrument: &str, build_generated: BuildGenerated) {
+    compare_with_generated(test, "edited-engine", instrument, build_generated);
+}
+
+fn compare_with_generated(test: &str, engine_backend: &str, instrument: &str, build_generated: BuildGenerated) {
     if let Ok(backend) = std::env::var(BACKEND_VARIABLE) {
         let samples = render(&backend, instrument, build_generated);
         let bytes = samples.iter().flat_map(|sample| sample.to_le_bytes()).collect::<Vec<_>>();
@@ -90,7 +188,7 @@ fn assert_same_samples(test: &str, instrument: &str, build_generated: BuildGener
     }
 
     let generated = render_in_own_process(test, "generated");
-    let engine = render_in_own_process(test, "engine");
+    let engine = render_in_own_process(test, engine_backend);
 
     assert!(generated.iter().any(|sample| sample.abs() > 0.1), "the patch is silent, so there is nothing to compare");
     assert_eq!(engine.len(), generated.len());
@@ -116,13 +214,25 @@ fn render_in_own_process(test: &str, backend: &str) -> Vec<f32> {
 /// Plays chords, releases and more notes than there are voices, in blocks of different sizes.
 fn render(backend: &str, instrument: &str, build_generated: BuildGenerated) -> Vec<f32> {
     let devices = Devices::default();
+    let mut editor = None;
     let mut patch = match backend {
         "generated" => build_generated(&devices),
         "engine" => Box::new(build_engine(&load(&instrument_dir(instrument), "engine"), &unit_registry(), &devices).unwrap()),
+        "edited-engine" => {
+            let (engine, engine_editor) = editable_engine(instrument, &devices);
+            let patches = [patch_of(instrument, with_an_unrelated_node), patch_of(instrument, str::to_string)];
+            editor = Some((engine_editor, patches));
+            Box::new(engine)
+        }
         other => panic!("unknown backend '{other}'"),
     };
 
     for block in 0..400 {
+        if let Some((editor, patches)) = &mut editor {
+            if block % 7 == 3 {
+                editor.update(&patches[(block / 7) % 2]).unwrap();
+            }
+        }
         devices.midi.lock().unwrap().extend(events_of_block(block));
         patch.process([256, 256, 17, 256, 1, 100][block % 6]);
     }
@@ -143,6 +253,33 @@ fn events_of_block(block: usize) -> Vec<MidiEvent> {
         320 => vec![off(36), off(40), off(43), off(47)],
         _ => vec![],
     }
+}
+
+/// A noise generator in front of all other nodes, so that every node moves to another place.
+fn with_an_unrelated_node(patch: &str) -> String {
+    patch.replacen(r#""nodes": ["#, r#""nodes": [ { "id": "unrelated", "kind": "module", "unit": "kahuna-std/noise" },"#, 1)
+}
+
+fn editable_engine(instrument: &str, devices: &Devices) -> (Engine, Editor<Devices>) {
+    Engine::editable(&patch_of(instrument, str::to_string), unit_registry(), ENV, devices.clone()).unwrap()
+}
+
+/// The analyzed patch of `instrument` after `edit` has changed its `patch.json`.
+fn patch_of(instrument: &str, edit: impl Fn(&str) -> String) -> AnalyzedPatch {
+    let loaded = load(&instrument_dir(instrument), "patch");
+    let patch = fs::read_to_string(instrument_dir(instrument).join("patch.json")).unwrap();
+    analyze(&edit(&patch).parse().unwrap(), &loaded.catalog).unwrap()
+}
+
+fn load_golden_synth() -> LoadedInstrument {
+    load(&instrument_dir("golden-synth"), "golden")
+}
+
+/// Runs one block and returns its loudest sample.
+fn peak_of_block(engine: &mut Engine, devices: &Devices) -> f32 {
+    devices.audio.lock().unwrap().clear();
+    engine.process(256);
+    devices.audio.lock().unwrap().iter().fold(0.0, |peak, sample| peak.max(sample.abs()))
 }
 
 fn build_engine(instrument: &LoadedInstrument, registry: &UnitRegistry, devices: &Devices) -> eyre::Result<Engine> {
@@ -172,19 +309,26 @@ fn instrument_dir(name: &str) -> PathBuf {
 }
 
 fn output_dir(name: &str) -> PathBuf {
-    std::env::temp_dir().join(format!("kahuna-engine-{name}-{}", std::process::id()))
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let number = NEXT.fetch_add(1, Ordering::Relaxed);
+    std::env::temp_dir().join(format!("kahuna-engine-{name}-{}-{number}", std::process::id()))
 }
 
 /// MIDI input and audio output of a test: events go in through `midi`, samples come out in `audio`.
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Devices {
     midi: Arc<Mutex<Vec<MidiEvent>>>,
     audio: Arc<Mutex<Vec<f32>>>,
+    /// The length of the last block the audio output got.
+    last_block: Arc<Mutex<usize>>,
 }
 
 struct MidiIn(Arc<Mutex<Vec<MidiEvent>>>);
 
-struct AudioOut(Arc<Mutex<Vec<f32>>>);
+struct AudioOut {
+    samples: Arc<Mutex<Vec<f32>>>,
+    last_block: Arc<Mutex<usize>>,
+}
 
 impl IoNodeFactory for Devices {
     fn create_midi_in(&self) -> Box<dyn MidiInputNode> {
@@ -200,7 +344,7 @@ impl IoNodeFactory for Devices {
     }
 
     fn create_audio_out(&self) -> Box<dyn AudioOutputNode> {
-        Box::new(AudioOut(self.audio.clone()))
+        Box::new(AudioOut { samples: self.audio.clone(), last_block: self.last_block.clone() })
     }
 }
 
@@ -213,6 +357,39 @@ impl MidiInputNode for MidiIn {
 
 impl AudioOutputNode for AudioOut {
     fn process(&mut self, left: &[f32], _right: &[f32]) {
-        self.0.lock().unwrap().extend_from_slice(left);
+        *self.last_block.lock().unwrap() = left.len();
+        self.samples.lock().unwrap().extend_from_slice(left);
     }
+}
+
+/// Counts the calls of the allocator on a thread while [`allocator_calls`] runs on it.
+struct CountingAllocator;
+
+thread_local! {
+    static CALLS: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
+#[global_allocator]
+static ALLOCATOR: CountingAllocator = CountingAllocator;
+
+unsafe impl GlobalAlloc for CountingAllocator {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        count_call();
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
+        count_call();
+        unsafe { System.dealloc(pointer, layout) }
+    }
+}
+
+fn allocator_calls(run: impl FnOnce()) -> usize {
+    CALLS.set(Some(0));
+    run();
+    CALLS.replace(None).unwrap()
+}
+
+fn count_call() {
+    CALLS.set(CALLS.get().map(|calls| calls + 1));
 }

@@ -1,4 +1,4 @@
-//! Turns an analyzed patch into the wires and steps of an engine.
+//! Turns an analyzed patch into the schedule of an engine.
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -10,39 +10,52 @@ use kahuna_core::{MidiEvent, ModuleEnv, PortDirection, PortSpecification, Stream
 use kahuna_patch::analysis::{AnalyzedNode, AnalyzedPatch, Behavior, BufferRef, Constant, Domain, MergeMode, ResolvedInput};
 use kahuna_patch::catalog::{Arity, CallStyle, ValueKind};
 
+use crate::layout::{Layout, NodeKey, NodeSlots, Role};
+use crate::schedule::{Instance, Schedule, Takeover};
 use crate::step::{LaneCall, MergeStep, Modulation, Runner, Step, UnitStep};
 
 /// Goes through the nodes in the order they run, which is also the order their units are created in.
+/// Nodes that `previous` has get no new instances: the schedule takes them over from the one `previous`
+/// describes.
 pub(crate) fn plan(
     patch: &AnalyzedPatch,
     registry: &UnitRegistry,
     env: ModuleEnv,
     factory: &dyn IoNodeFactory,
-) -> Result<(Vec<Wire>, Vec<Step>)> {
+    previous: &Layout,
+) -> Result<(Schedule, Layout)> {
     let mut planner = Planner {
         registry,
         env,
         factory,
+        previous,
         region_lanes: patch.regions().into_iter().map(|region| (region.id, region.lanes)).collect(),
         output_wires: HashMap::new(),
         wires: Vec::new(),
+        instances: Vec::new(),
         steps: Vec::new(),
+        takeover: Takeover::default(),
+        layout: Layout::new(),
     };
     for node in &patch.nodes {
         planner.add_node(node).wrap_err_with(|| format!("while planning node '{}'", node.id))?;
     }
-    Ok((planner.wires, planner.steps))
+    Ok(planner.finish())
 }
 
 struct Planner<'a> {
     registry: &'a UnitRegistry,
     env: ModuleEnv,
     factory: &'a dyn IoNodeFactory,
+    previous: &'a Layout,
     region_lanes: HashMap<String, usize>,
     /// The wire of every output port, by node id and port name.
     output_wires: HashMap<(&'a str, &'a str), usize>,
     wires: Vec<Wire>,
+    instances: Vec<Instance>,
     steps: Vec<Step>,
+    takeover: Takeover,
+    layout: Layout,
 }
 
 /// A unit of the registry, as the planner needs it for any kind of unit.
@@ -95,7 +108,9 @@ impl<'a> Planner<'a> {
 
     fn add_midi_in(&mut self, node: &'a AnalyzedNode) -> Result<()> {
         let output = self.add_output(only_output(node)?, WireType::events::<MidiEvent>());
-        self.steps.push(Step::MidiIn { node: self.factory.create_midi_in(), output });
+        let factory = self.factory;
+        let instance = self.add_io_instance(node, Role::MidiIn, || Instance::MidiIn(factory.create_midi_in()));
+        self.steps.push(Step::MidiIn { instance, output });
         Ok(())
     }
 
@@ -103,7 +118,9 @@ impl<'a> Planner<'a> {
         let source = only_source(node)?;
         let input = self.output_wire(source)?;
         self.ensure_type(input, ValueType::of::<f32>(), Some(StreamKind::Signal), "in")?;
-        self.steps.push(Step::AudioOut { node: self.factory.create_audio_out(), input });
+        let factory = self.factory;
+        let instance = self.add_io_instance(node, Role::AudioOut, || Instance::AudioOut(factory.create_audio_out()));
+        self.steps.push(Step::AudioOut { instance, input });
         Ok(())
     }
 
@@ -153,16 +170,81 @@ impl<'a> Planner<'a> {
                 self.lane_call(&feeds, lane, run_lanes, lanes)
             })
             .collect::<Result<Vec<_>>>()?;
+        let env = self.env;
         let runner = match unit.factory {
-            UnitFactory::Unit(create) => Runner::Instances((0..run_lanes).map(|_| create(&self.env)).collect()),
+            UnitFactory::Unit(create) => {
+                Runner::Instances(self.add_unit_instances(node, run_lanes, outputs.clone(), || create(&env))?)
+            }
             UnitFactory::Region(create, own_lanes) => {
-                Runner::Instances((0..run_lanes).map(|_| create(&self.env, own_lanes)).collect())
+                Runner::Instances(self.add_unit_instances(node, run_lanes, outputs.clone(), || create(&env, own_lanes))?)
             }
             UnitFactory::Operator(run) => Runner::Operator(run),
         };
 
         self.steps.push(Step::Unit(UnitStep { runner, calls, outputs }));
         Ok(())
+    }
+
+    /// The instances of a module, converter or region, one per lane it runs in. A node that stays also
+    /// keeps its output wires, since a unit need not write an output that did not change.
+    fn add_unit_instances(
+        &mut self,
+        node: &AnalyzedNode,
+        count: usize,
+        outputs: Range<usize>,
+        create: impl Fn() -> Box<dyn DynamicUnit>,
+    ) -> Result<usize> {
+        let unit = node.unit.clone().ok_or_else(|| eyre!("node '{}' has no unit", node.id))?;
+        let key = self.node_key(node, Role::Unit(unit));
+        Ok(self.add_instances(key, count, outputs, || Instance::Unit(create())))
+    }
+
+    fn add_io_instance(&mut self, node: &AnalyzedNode, role: Role, create: impl Fn() -> Instance) -> usize {
+        let key = self.node_key(node, role);
+        self.add_instances(key, 1, 0..0, create)
+    }
+
+    /// Adds the slots of a node, filled with new instances unless the previous schedule has the node.
+    /// Returns the first slot.
+    fn add_instances(&mut self, key: NodeKey, count: usize, outputs: Range<usize>, create: impl Fn() -> Instance) -> usize {
+        let first = self.instances.len();
+        let instances = first..first + count;
+        match self.previous.get(&key) {
+            Some(kept) => {
+                self.takeover.instances.extend(kept.instances.clone().zip(instances.clone()));
+                self.takeover.wires.extend(kept.outputs.clone().zip(outputs.clone()));
+                self.instances.extend(instances.clone().map(|_| Instance::Vacant));
+            }
+            None => self.instances.extend(instances.clone().map(|_| create())),
+        }
+        self.layout.insert(key, NodeSlots { instances, outputs });
+        first
+    }
+
+    fn node_key(&self, node: &AnalyzedNode, role: Role) -> NodeKey {
+        let own_lanes = match &node.behavior {
+            Behavior::Region { lanes, .. } => Some((node.id.clone(), *lanes)),
+            _ => None,
+        };
+        let regions = node
+            .run_domain
+            .path()
+            .iter()
+            .map(|region| (region.clone(), self.region_lanes[region]))
+            .chain(own_lanes)
+            .collect();
+        NodeKey { id: node.id.clone(), role, regions }
+    }
+
+    fn finish(mut self) -> (Schedule, Layout) {
+        let removed_audio_outputs = self
+            .previous
+            .iter()
+            .filter(|(key, _)| key.role == Role::AudioOut && !self.layout.contains_key(key))
+            .map(|(_, slots)| slots.instances.start);
+        self.takeover.removed_audio_outputs.extend(removed_audio_outputs);
+        let schedule = Schedule { wires: self.wires, instances: self.instances, steps: self.steps, takeover: self.takeover };
+        (schedule, self.layout)
     }
 
     /// Looks the unit of a node up and checks that the registry agrees with the analysis on what it is.
