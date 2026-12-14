@@ -18,18 +18,35 @@ const CHORD_LENGTH: Duration = Duration::from_millis(3000);
 /// Plays the demo notes in the background, unless the previous demo is still playing. Returns whether
 /// a demo was started.
 pub fn play(queue: MidiQueue, playing: &Arc<AtomicBool>) -> bool {
-  if playing.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_err() {
+  if playing
+      .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+      .is_err()
+  {
     return false;
   }
+
   let playing = Arc::clone(playing);
+
   std::thread::spawn(move || {
-    let start = Instant::now();
-    for (at, event) in events() {
-      std::thread::sleep((start + at).saturating_duration_since(Instant::now()));
-      queue.lock().unwrap().push(event);
+    while playing.load(Ordering::Acquire) {
+      let start = Instant::now();
+
+      for (at, event) in events() {
+        if !playing.load(Ordering::Acquire) {
+          break;
+        }
+
+        std::thread::sleep(
+          (start + at).saturating_duration_since(Instant::now()),
+        );
+
+        queue.lock().unwrap().push(event);
+      }
     }
+
     playing.store(false, Ordering::Release);
   });
+
   true
 }
 

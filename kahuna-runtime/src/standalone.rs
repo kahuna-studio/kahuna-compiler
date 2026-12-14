@@ -26,7 +26,7 @@ pub(crate) fn run_until_quit(instrument: &RunningInstrument, mut poll: impl FnMu
   if io::stdin().is_terminal()
     && let Some(_raw_mode) = RawMode::enable()
   {
-    eprint!("[Kahuna] Running. Press Space to play a few notes, Enter to quit.\r\n");
+    eprint!("[Kahuna] Running. Press Space to start playing notes, Enter to quit.\r\n");
     listen_for_keys(instrument, &mut poll);
     return;
   }
