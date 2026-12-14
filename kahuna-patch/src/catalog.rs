@@ -1,10 +1,12 @@
 use std::collections::HashMap;
 
+use serde::{Deserialize, Serialize};
+
 pub trait UnitCatalog {
   fn find(&self, unit: &str) -> Option<&UnitSpec>;
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ValueKind {
   Events,
   Signal,
@@ -22,7 +24,7 @@ impl ValueKind {
 }
 
 /// What a wire carries besides its kind: the type of each event, sample or parameter value.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ValueType {
   /// What decides whether two ports fit, and what error messages call the type: the name as written
   /// in the unit, with `Unipolar` and `Bipolar` as `f32`, which they are aliases of. Two different
@@ -51,14 +53,14 @@ impl ValueType {
   }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Arity {
   Required,
   Optional,
   Variadic,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PortSpec {
   pub name: String,
   pub kind: ValueKind,
@@ -72,7 +74,7 @@ pub struct PortSpec {
 }
 
 /// How the generated code invokes `process` on a unit.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum CallStyle {
   /// `unit.process(&input, &mut output)`
   Converter,
@@ -86,7 +88,7 @@ pub enum CallStyle {
   ValueOperator { fold: bool },
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UnitSpec {
   /// What the IDE builds node ids from, e.g. `adsr` for `adsr_0`: the unit's id, or the id with its
   /// library and an underscore as prefix where two libraries have a unit with that id
@@ -99,7 +101,8 @@ pub struct UnitSpec {
   pub outputs: Vec<PortSpec>,
 }
 
-#[derive(Debug)]
+/// The compiler writes the catalog into hosts that analyse patches themselves, so it can be serialized.
+#[derive(Debug, Serialize, Deserialize)]
 pub struct StaticCatalog {
   units: HashMap<String, UnitSpec>,
 }

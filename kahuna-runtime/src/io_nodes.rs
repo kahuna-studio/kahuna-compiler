@@ -2,6 +2,8 @@ use kahuna_core::io_nodes::{AudioOutputNode, MidiInputNode};
 use kahuna_core::midi::{MidiEvent, MidiQueue};
 use std::sync::{Arc, Mutex};
 
+/// The IO nodes of a running instrument. A clone creates nodes on the same devices.
+#[derive(Clone)]
 pub struct CpalIoNodeFactory {
     pub midi_queue: MidiQueue,
     pub audio_buffer: AudioBuffer,

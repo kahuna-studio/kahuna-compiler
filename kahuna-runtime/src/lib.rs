@@ -17,7 +17,6 @@ pub use error::RuntimeError;
 
 use crate::io_nodes::{AudioBuffer, AudioBufferData, CpalIoNodeFactory};
 use cpal::traits::{DeviceTrait, StreamTrait};
-use kahuna_core::io_nodes::IoNodeFactory;
 use kahuna_core::midi::MidiQueue;
 use kahuna_core::patch::KahunaPatch;
 use std::sync::atomic::AtomicBool;
@@ -54,22 +53,30 @@ impl RunningInstrument {
 pub fn run_standalone<P, F>(max_buffer_size: usize, build_patch: F) -> Result<(), RuntimeError>
 where
   P: KahunaPatch + Send + 'static,
-  F: FnOnce(u32, usize, &dyn IoNodeFactory) -> P,
+  F: FnOnce(u32, usize, &CpalIoNodeFactory) -> P,
 {
   let config = standalone::choose_devices()?;
   let running_instrument = start(&config, max_buffer_size, build_patch)?;
-  standalone::run_until_quit(&running_instrument);
+  run_until_quit(&running_instrument, || None);
   drop(running_instrument);
   Ok(())
 }
 
+/// Keeps a started instrument playing until the user quits, with the keys `run_standalone` describes.
+/// `poll` is called about ten times a second, for a host that has other things to do meanwhile; what it
+/// returns is printed to stderr.
+pub fn run_until_quit(instrument: &RunningInstrument, poll: impl FnMut() -> Option<String>) {
+  standalone::run_until_quit(instrument, poll);
+}
+
 /// Opens the devices, builds the patch for them and starts playing. The patch is built with the
 /// sample rate of the device and gets at most `max_buffer_size` frames per `process` call, whatever
-/// buffer size the device delivers. Startup is described on stderr; nothing is printed while running.
+/// buffer size the device delivers. A patch that is
+/// changed while it plays clones the factory to create further IO nodes. Startup is described on stderr; nothing is printed while running.
 pub fn start<P, F>(config: &RuntimeConfig, max_buffer_size: usize, build_patch: F) -> Result<RunningInstrument, RuntimeError>
 where
   P: KahunaPatch + Send + 'static,
-  F: FnOnce(u32, usize, &dyn IoNodeFactory) -> P,
+  F: FnOnce(u32, usize, &CpalIoNodeFactory) -> P,
 {
   let output = audio::output_settings(config.audio_output.as_deref(), max_buffer_size)?;
   for line in audio::describe(&output, max_buffer_size) {

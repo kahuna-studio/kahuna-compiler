@@ -1,5 +1,6 @@
-//! Writes the generated Rust crate of an instrument: `Cargo.toml`, `src/lib.rs`, `src/patch.rs`
-//! and `src/main.rs`.
+//! Writes the generated Rust crates of an instrument: the crate that is exported (`Cargo.toml`,
+//! `src/lib.rs`, `src/patch.rs` and `src/main.rs`), and the host that plays the instrument while it is
+//! being patched (`Cargo.toml`, `src/main.rs`, `src/registry.rs` and `src/catalog.json`).
 //!
 //! Every build starts with `clean_project`, which empties the project directory except for cargo's
 //! `target/` and `Cargo.lock`, so nothing of an earlier build can linger. Files are then always
@@ -20,6 +21,9 @@ const MAX_BUFFER_SIZE: usize = 2048;
 
 /// Crates of the toolchain that every generated crate depends on, next to the libraries.
 const TOOLCHAIN_DEPENDENCIES: [&str; 2] = ["kahuna-core", "kahuna-runtime"];
+
+/// The same for the live host.
+const HOST_DEPENDENCIES: [&str; 2] = ["kahuna-core", "kahuna-live"];
 
 /// One entry of the generated crate's `[dependencies]`.
 #[derive(Debug, Clone, PartialEq)]
@@ -98,7 +102,7 @@ fn read_entries(directory: &Path) -> Result<Vec<fs::DirEntry>> {
 /// `Cargo.toml` with the libraries only, and `src/lib.rs`: enough for `cargo metadata` to say where
 /// the libraries are, before any code has been generated.
 pub fn write_probe_crate(crate_dir: &Path, metadata: &InstrumentMetadata, libraries: &[CargoDependency]) -> Result<()> {
-  write_manifest(crate_dir, metadata, libraries)?;
+  write_manifest(crate_dir, &metadata.name, &metadata.version, libraries)?;
   write_library_root(crate_dir)
 }
 
@@ -110,8 +114,41 @@ pub fn write_crate(
   libraries: &[CargoDependency],
   patch_source: &str,
 ) -> Result<()> {
+  let dependencies = with_toolchain(libraries, &TOOLCHAIN_DEPENDENCIES)?;
+  write_manifest(crate_dir, &metadata.name, &metadata.version, &dependencies)?;
+  write_library_root(crate_dir)?;
+  write_file(&crate_dir.join("src/patch.rs"), &format!("// {GENERATED_NOTICE}\n\n{patch_source}"))?;
+  write_file(&crate_dir.join("src/main.rs"), &main_source(metadata))
+}
+
+/// The name of the live host's package and executable.
+pub fn host_package_name(metadata: &InstrumentMetadata) -> String {
+  format!("{}-live", metadata.name)
+}
+
+/// The live host, which replaces whatever `write_probe_crate` has written. `registry_source` is the unit
+/// registry of the libraries, `catalog_json` the catalog of the same units.
+pub fn write_host_crate(
+  crate_dir: &Path,
+  metadata: &InstrumentMetadata,
+  libraries: &[CargoDependency],
+  registry_source: &str,
+  catalog_json: &str,
+) -> Result<()> {
+  let dependencies = with_toolchain(libraries, &HOST_DEPENDENCIES)?;
+  write_manifest(crate_dir, &host_package_name(metadata), &metadata.version, &dependencies)?;
+  let library_root = crate_dir.join("src/lib.rs");
+  if library_root.exists() {
+    fs::remove_file(&library_root).wrap_err_with(|| format!("Cannot remove {}", library_root.display()))?;
+  }
+  write_file(&crate_dir.join("src/registry.rs"), &format!("// {GENERATED_NOTICE}\n\n{registry_source}"))?;
+  write_file(&crate_dir.join("src/catalog.json"), catalog_json)?;
+  write_file(&crate_dir.join("src/main.rs"), &host_main_source())
+}
+
+fn with_toolchain(libraries: &[CargoDependency], toolchain: &[&str]) -> Result<Vec<CargoDependency>> {
   let mut dependencies = libraries.to_vec();
-  for name in TOOLCHAIN_DEPENDENCIES {
+  for &name in toolchain {
     ensure!(
       !libraries.iter().any(|library| library.key == name),
       "A library is named '{name}', which the generated crate needs as a dependency; rename its package"
@@ -121,17 +158,13 @@ pub fn write_crate(
       specification: path_specification(&toolchain_crate_dir(name))?,
     });
   }
-
-  write_manifest(crate_dir, metadata, &dependencies)?;
-  write_library_root(crate_dir)?;
-  write_file(&crate_dir.join("src/patch.rs"), &format!("// {GENERATED_NOTICE}\n\n{patch_source}"))?;
-  write_file(&crate_dir.join("src/main.rs"), &main_source(metadata))
+  Ok(dependencies)
 }
 
-fn write_manifest(crate_dir: &Path, metadata: &InstrumentMetadata, dependencies: &[CargoDependency]) -> Result<()> {
+fn write_manifest(crate_dir: &Path, name: &str, version: &str, dependencies: &[CargoDependency]) -> Result<()> {
   let package = toml::Table::from_iter([
-    ("name".to_string(), metadata.name.clone().into()),
-    ("version".to_string(), metadata.version.clone().into()),
+    ("name".to_string(), name.into()),
+    ("version".to_string(), version.into()),
     ("edition".to_string(), "2024".into()),
     ("publish".to_string(), false.into()),
   ]);
@@ -176,6 +209,20 @@ fn main_source(metadata: &InstrumentMetadata) -> String {
      \x20     ExitCode::FAILURE\n\
      \x20   }}\n\
      \x20 }}\n\
+     }}\n"
+  )
+}
+
+fn host_main_source() -> String {
+  format!(
+    "// {GENERATED_NOTICE}\n\
+     \n\
+     mod registry;\n\
+     \n\
+     use std::process::ExitCode;\n\
+     \n\
+     fn main() -> ExitCode {{\n\
+     \x20 kahuna_live::run_host(include_str!(\"catalog.json\"), registry::unit_registry())\n\
      }}\n"
   )
 }
@@ -280,6 +327,24 @@ mod tests {
     let cargo_toml: toml::Table = read(&crate_dir, "Cargo.toml").parse().unwrap();
     assert!(cargo_toml["dependencies"].as_table().unwrap().contains_key("kahuna-runtime"));
     assert_eq!(read(&crate_dir, "src/lib.rs").matches("pub mod patch;").count(), 1);
+  }
+
+  #[test]
+  fn the_host_crate_replaces_the_probe_crate_and_depends_on_the_live_host() {
+    let crate_dir = scratch_dir("host");
+    write_probe_crate(&crate_dir, &metadata(), &[library("kahuna-std")]).unwrap();
+
+    write_host_crate(&crate_dir, &metadata(), &[library("kahuna-std")], "pub fn unit_registry() {}\n", "{}").unwrap();
+
+    let cargo_toml: toml::Table = read(&crate_dir, "Cargo.toml").parse().unwrap();
+    assert_eq!(cargo_toml["package"]["name"].as_str(), Some("my-synth-live"));
+    let dependencies = cargo_toml["dependencies"].as_table().unwrap().keys().map(String::as_str).collect::<Vec<_>>();
+    assert_eq!(dependencies, ["kahuna-core", "kahuna-live", "kahuna-std"]);
+    assert!(!crate_dir.join("src/lib.rs").exists());
+    assert!(read(&crate_dir, "src/registry.rs").ends_with("pub fn unit_registry() {}\n"));
+    assert_eq!(read(&crate_dir, "src/catalog.json"), "{}");
+    let main = read(&crate_dir, "src/main.rs");
+    assert!(main.contains("kahuna_live::run_host(include_str!(\"catalog.json\"), registry::unit_registry())"), "{main}");
   }
 
   #[test]

@@ -18,6 +18,9 @@ What works today:
   voice regions, and a `main.rs` that runs it with MIDI input and audio output. `build` then runs
   `cargo build --release` on the crate and copies the standalone executable to `.kahuna/bin/<name>`. An instrument
   without a `.gitignore` gets one that ignores `.kahuna/`.
+- **Live patching.** `kahuna-compiler live` plays an instrument and changes its patch while it plays, without a new
+  build: nodes that stay keep their state. The Studio sends changes as JSON messages; with `--watch` every save of
+  `patch.json` is applied, see [docs/live.md](docs/live.md).
 - **Standalone runtime.** The executable asks on the command line which audio output and MIDI input to use (Enter
   takes the default; with a single device, or without a terminal, it does not ask) and plays what the MIDI keyboard
   sends. Space plays a few demo notes, so an instrument can be heard without a keyboard, and Enter quits. It adapts to the device: sample rate, channel count (mono, stereo or more)
@@ -137,6 +140,14 @@ cargo run -p kahuna-compiler -- build examples/aurora-veil --output-dir /tmp/aur
 /tmp/aurora-veil/bin/aurora-veil
 ```
 
+To change a patch while it plays, start a copy of an instrument with `live --watch`, press Space for the demo notes,
+and edit and save its `patch.json`:
+
+```
+cp -r examples/nebula-stack /tmp/nebula-live
+cargo run -p kahuna-compiler -- live /tmp/nebula-live --watch
+```
+
 `cargo test` generates the crate of every instrument in `examples/`, so an example that no longer compiles fails the
 tests.
 
@@ -159,6 +170,7 @@ must exit with `Error: …` and status 1, never with a panic.
 | `kahuna-unit-syntax` | Parser for unit declarations, shared by macros and compiler     |
 | `kahuna-patch`       | Patch format, unit catalog and patch analysis                   |
 | `kahuna-engine`      | Runs a patch without compiling it, with the same samples as the generated code, and changes it while it plays |
+| `kahuna-live`        | The host of `kahuna-compiler live`                              |
 | `kahuna-std`         | Standard unit library                                           |
 | `kahuna-runtime`     | Starts and stops an instrument on audio (cpal) and MIDI (midir) devices |
 | `golden_output`      | Hand-written instrument that the generated code is compared to  |

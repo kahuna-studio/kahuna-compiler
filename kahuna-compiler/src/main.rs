@@ -2,11 +2,11 @@ use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
 use eyre::{eyre, Result, WrapErr};
-use std::process::ExitCode;
+use std::process::{Command as Process, ExitCode};
 use kahuna_compiler::api::{patch_schema, write_library_manifest};
 use kahuna_compiler::database::CompilerDatabase;
 use kahuna_compiler::inputs::{load_workspace, INSTRUMENT_FILE};
-use kahuna_compiler::pipeline::{build_instrument, GENERATED_DIR};
+use kahuna_compiler::pipeline::{build_instrument, build_live_host, GENERATED_DIR, LIVE_DIR, PATCH_FILE};
 use kahuna_compiler::runner::run;
 use notify_debouncer_mini::notify::RecursiveMode;
 use std::sync::mpsc;
@@ -42,6 +42,24 @@ enum Command {
         #[arg(long)]
         output_dir: Option<PathBuf>,
     },
+    /// Plays an instrument and changes its patch while it plays
+    ///
+    /// Builds a host with all units of kahuna-std in <instrument_dir>/.kahuna/live and runs it on the
+    /// default audio output and MIDI input. It plays patch.json and then takes changes as JSON messages,
+    /// one per line, on stdin, and answers on stdout (see docs/live.md). The first build takes a while;
+    /// cargo's output goes to stderr.
+    Live {
+        /// Directory containing instrument.toml and patch.json
+        instrument_dir: PathBuf,
+
+        /// Apply patch.json whenever it is saved, instead of taking messages
+        #[arg(long)]
+        watch: bool,
+
+        /// Directory for the generated files instead of <instrument_dir>/.kahuna/live
+        #[arg(long)]
+        output_dir: Option<PathBuf>,
+    },
     /// Checks an instrument and checks it again whenever its files change
     Watch {
         /// Directory containing instrument.toml
@@ -71,6 +89,7 @@ fn main() -> ExitCode {
 fn run_command(command: Command) -> Result<()> {
     match command {
         Command::Build { instrument_dir, output_dir } => build(instrument_dir, output_dir),
+        Command::Live { instrument_dir, watch, output_dir } => live(instrument_dir, watch, output_dir),
         Command::Watch { instrument_dir } => compile_and_watch(instrument_dir),
         Command::Schema => {
             println!("{}", serde_json::to_string_pretty(&patch_schema())?);
@@ -95,6 +114,27 @@ fn build(instrument_dir: PathBuf, output_dir: Option<PathBuf>) -> Result<()> {
     }
     println!("✓ Built '{}': {}", report.instrument_name, report.artifact.display());
     println!("Run it with: {}", report.artifact.display());
+    Ok(())
+}
+
+/// Nothing is printed to stdout here: it belongs to the host's message channel.
+fn live(instrument_dir: PathBuf, watch: bool, output_dir: Option<PathBuf>) -> Result<()> {
+    let instrument_dir = resolve_base_dir(instrument_dir)?;
+    let output_dir = output_dir.unwrap_or_else(|| instrument_dir.join(GENERATED_DIR).join(LIVE_DIR));
+
+    let host = build_live_host(&instrument_dir, &output_dir)?;
+    for warning in &host.unsupported_units {
+        eprintln!("warning: {warning}");
+    }
+
+    let status = Process::new(&host.executable)
+        .arg(instrument_dir.join(PATCH_FILE))
+        .args(watch.then_some("--watch"))
+        .status()
+        .wrap_err_with(|| format!("Cannot run {}", host.executable.display()))?;
+    if !status.success() {
+        return Err(eyre!("the live host of '{}' stopped: {status}", host.instrument_name));
+    }
     Ok(())
 }
 

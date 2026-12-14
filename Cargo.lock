@@ -1305,6 +1305,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "kahuna-live"
+version = "0.1.0"
+dependencies = [
+ "eyre",
+ "kahuna-core",
+ "kahuna-engine",
+ "kahuna-patch",
+ "kahuna-runtime",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "kahuna-patch"
 version = "0.1.0"
 dependencies = [

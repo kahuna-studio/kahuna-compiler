@@ -5,6 +5,11 @@ use crate::{audio, midi, selection, RunningInstrument, RuntimeConfig, RuntimeErr
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use crossterm::terminal;
 use std::io::{self, IsTerminal};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::thread;
+use std::time::Duration;
+
+const POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 /// The devices the user picks. Without a terminal, or where there is nothing to choose between,
 /// the system default is used.
@@ -17,16 +22,16 @@ pub(crate) fn choose_devices() -> Result<RuntimeConfig, RuntimeError> {
 
 /// Keeps the instrument playing until the user quits. On a terminal, Space plays the demo notes and
 /// Enter, Esc, `q` or Ctrl-C quit. Anywhere else, one line on stdin (or a closed stdin) quits.
-pub(crate) fn run_until_quit(instrument: &RunningInstrument) {
+pub(crate) fn run_until_quit(instrument: &RunningInstrument, mut poll: impl FnMut() -> Option<String>) {
   if io::stdin().is_terminal()
     && let Some(_raw_mode) = RawMode::enable()
   {
     eprint!("[Kahuna] Running. Press Space to play a few notes, Enter to quit.\r\n");
-    listen_for_keys(instrument);
+    listen_for_keys(instrument, &mut poll);
     return;
   }
   eprintln!("[Kahuna] Running. Press Enter to quit.");
-  wait_for_enter();
+  wait_for_enter(&mut poll);
 }
 
 fn choose_audio_output() -> Result<Option<String>, RuntimeError> {
@@ -50,8 +55,17 @@ fn ask(title: &str, names: &[String], default: usize) -> Option<String> {
   names.get(index).cloned()
 }
 
-fn listen_for_keys(instrument: &RunningInstrument) {
+fn listen_for_keys(instrument: &RunningInstrument, poll: &mut impl FnMut() -> Option<String>) {
   loop {
+    if let Some(message) = poll() {
+      // In raw mode a line feed alone does not return to the start of the line.
+      eprint!("{}\r\n", message.replace('\n', "\r\n"));
+    }
+    match event::poll(POLL_INTERVAL) {
+      Ok(true) => {}
+      Ok(false) => continue,
+      Err(_) => return,
+    }
     match event::read() {
       Ok(Event::Key(key)) if key.kind == KeyEventKind::Press => match key.code {
         KeyCode::Char(' ') => instrument.play_demo(),
@@ -65,9 +79,18 @@ fn listen_for_keys(instrument: &RunningInstrument) {
   }
 }
 
-fn wait_for_enter() {
-  let mut line = String::new();
-  io::stdin().read_line(&mut line).ok();
+fn wait_for_enter(poll: &mut impl FnMut() -> Option<String>) {
+  let (entered, waiting) = mpsc::channel();
+  thread::spawn(move || {
+    let mut line = String::new();
+    io::stdin().read_line(&mut line).ok();
+    entered.send(()).ok();
+  });
+  while let Err(RecvTimeoutError::Timeout) = waiting.recv_timeout(POLL_INTERVAL) {
+    if let Some(message) = poll() {
+      eprintln!("{message}");
+    }
+  }
 }
 
 /// The terminal delivers single key presses while this exists and is back to normal when it is dropped.

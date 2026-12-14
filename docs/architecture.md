@@ -106,8 +106,25 @@ Planned, in this order:
   from it.
 - Plugin and standalone targets: a generated `{instrument}-plugin` crate that wraps `{instrument}` via `nice-plug`,
   built into a `.vst3`/`.clap` bundle.
-- Playing an instrument inside the Studio: the Studio loads `{instrument}` directly, in-process, without a plugin
-  wrapper or packaging step.
+
+## Playing an instrument while patching it
+
+The Studio does not load an instrument into its own process. `kahuna-compiler live my-synth/` runs it in a process of
+its own and takes changes of the patch over a message channel, see [live.md](live.md):
+
+1. The compiler reads `instrument.toml`, locates the libraries and reads their manifests, as `build` does.
+2. It writes a crate `{instrument}-live` to `.kahuna/live/rust/`: `src/registry.rs` (the unit registry, see below),
+   `src/catalog.json` (the unit catalog of the same units) and a `src/main.rs` that hands both to
+   `kahuna_live::run_host`.
+3. It builds the crate with cargo and runs the executable.
+
+The host (`kahuna-live`) plays the patch with the engine and analyses every change itself, with the catalog it was
+built with, so only the patch crosses the process boundary. It starts with an empty patch and applies `patch.json` to
+it like any later change.
+
+A process of its own keeps the units of an instrument's libraries, which are compiled per instrument, out of the
+Studio's build, and a unit that crashes does not take the Studio with it. Lines of JSON on stdin and stdout need no
+ports or permissions, and the host ends when the Studio does, because its stdin closes.
 
 ## Why
 
@@ -300,8 +317,8 @@ type inside a call is a bug of the host and panics.
 
 ## Engine
 
-`kahuna-engine` runs a patch without compiling it, and changes the patch while it plays. No command or host uses the
-engine yet. The code generator stays the way to export an instrument.
+`kahuna-engine` runs a patch without compiling it, and changes the patch while it plays. It is what the host of
+`kahuna-compiler live` runs. The code generator stays the way to export an instrument.
 
 `Engine::new(patch, registry, env, factory)` takes the analyzed patch and the registry of the units compiled into the
 host. It goes through the nodes in the order they run and builds a schedule: one wire per output port, the unit
@@ -348,7 +365,8 @@ There is no ramp between the old and the new schedule, so a change of what reach
 that a host other than the generated `main.rs` can use it later:
 
 - `start(config, max_buffer_size, build_patch)` opens the devices, builds the patch with the device's sample
-  rate and starts playing. It returns a `RunningInstrument`; dropping it stops audio and MIDI. `RuntimeConfig`
+  rate and starts playing. It returns a `RunningInstrument`; dropping it stops audio and MIDI. `build_patch` gets
+  the factory of the IO nodes, which the live host clones to create nodes for later changes. `RuntimeConfig`
   selects the audio output and the MIDI input by exact device name, `None` is the system default.
   `list_audio_outputs()` and `list_midi_inputs()` return the names to choose from.
 - `run_standalone(max_buffer_size, build_patch)` is what the generated `main.rs` calls. On a terminal it lists the
@@ -358,6 +376,9 @@ that a host other than the generated `main.rs` can use it later:
   `RunningInstrument::play_demo()` (an arpeggio and a chord, sent through the MIDI queue like a keyboard) and
   Enter, Esc, `q` or Ctrl-C quit; without a terminal, or if the terminal cannot be switched to raw mode, one line on
   stdin (or a closed stdin) quits.
+
+`run_until_quit(instrument, poll)` is the waiting part of `run_standalone` for another host: it reacts to the same
+keys and calls `poll` about ten times a second, which `live --watch` uses to look at `patch.json`.
 
 All failures are a `RuntimeError` with a message for the user (`No audio output device found`,
 `Audio output device 'X' not found. Available: A, B`, a sample format other than f32, errors of cpal and midir). The
@@ -384,9 +405,11 @@ Known limitation: the audio callback and the patch's I/O nodes share the output 
 | `kahuna-unit-syntax`  | Parser for unit declarations, shared by the macro and the compiler    |
 | `kahuna-patch`        | Patch format, unit catalog and patch analysis, shared by backends     |
 | `kahuna-engine`       | Runs a patch without compiling it                                     |
+| `kahuna-live`         | The host of `kahuna-compiler live`: message channel and file watching |
 | `kahuna-std`          | Ready-made units, importable like any other library                   |
 | `kahuna-compiler`     | CLI and library: instrument compiler, front end for Kahuna source              |
 | `kahuna-plugin`       | Planned: bridges `{instrument}` to `nice-plug`                        |
 | `kahuna-runtime`      | Starts and stops an instrument on audio and MIDI devices (standalone target) |
 | `{instrument}`        | Generated: the compiled patch                                         |
+| `{instrument}-live`   | Generated: the host that plays the instrument while it is patched     |
 | `{instrument}-plugin` | Planned, generated: the `nice-plug` wrapper for plugin targets        |

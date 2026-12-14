@@ -8,7 +8,8 @@ use eyre::{Result, WrapErr};
 
 use crate::compilation_steps::cargo_runner::cargo_runner::{build_release, cargo_program};
 use crate::compilation_steps::output_files::output_files::{ensure_gitignore, install_executable};
-use crate::compilation_steps::crate_writer::crate_writer::{clean_project, crate_dir, write_crate};
+use crate::compilation_steps::crate_writer::crate_writer::{clean_project, crate_dir, host_package_name, write_crate, write_host_crate};
+use crate::compilation_steps::registry_generator::registry_generator::generate_registry_source;
 use crate::compilation_steps::instrument_file_parser::instrument_metadata::InstrumentMetadata;
 use crate::compilation_steps::library_resolver::library_resolver::{resolve_libraries, ResolvedLibraries};
 use crate::compilation_steps::patch_code_generator::patch_code_generator::generate_patch_source;
@@ -95,6 +96,50 @@ pub fn generate_instrument_crate(instrument_dir: &Path, output_dir: &Path) -> Re
     crate_dir,
     unsupported_units: compiled.resolved.unsupported_units,
   })
+}
+
+/// Where the files of the live host go, inside `GENERATED_DIR`: apart from those of `build`, so that
+/// neither removes the other's.
+pub const LIVE_DIR: &str = "live";
+
+#[derive(Debug)]
+pub struct LiveHost {
+  /// The name from instrument.toml.
+  pub instrument_name: String,
+  /// The executable in cargo's `target/` directory, see `kahuna_live::run_host` for its command line.
+  pub executable: PathBuf,
+  /// Units patches can't use yet, with the reason. Warnings, not errors.
+  pub unsupported_units: Vec<String>,
+}
+
+/// Generates and builds the host that plays an instrument while its patch changes, in
+/// `{output_dir}/rust/`. It reads `instrument.toml` only: the host reads the patch when it runs, so a
+/// patch with errors can be opened and fixed.
+pub fn build_live_host(instrument_dir: &Path, output_dir: &Path) -> Result<LiveHost> {
+  let metadata = InstrumentMetadata::from_file(&instrument_dir.join(INSTRUMENT_FILE))?;
+  let crate_dir = crate_dir(output_dir);
+  clean_project(&crate_dir)?;
+  let resolved = resolve_libraries(&metadata, output_dir)?;
+  let registry = generate_registry_source(&resolved.catalog)?;
+  let catalog = serde_json::to_value(&resolved.catalog)?.to_string();
+  write_host_crate(&crate_dir, &metadata, &resolved.dependencies, &registry, &catalog)?;
+
+  if is_inside_default_dir(instrument_dir, output_dir) {
+    ensure_gitignore(instrument_dir)?;
+  }
+  let executable = build_release(&cargo_program(), &crate_dir, &host_package_name(&metadata))
+    .wrap_err_with(|| format!("Cannot build the live host of '{}' in {}", metadata.name, crate_dir.display()))?;
+  Ok(LiveHost {
+    instrument_name: metadata.name,
+    executable,
+    unsupported_units: resolved.unsupported_units,
+  })
+}
+
+fn is_inside_default_dir(instrument_dir: &Path, output_dir: &Path) -> bool {
+  let default = instrument_dir.join(GENERATED_DIR).canonicalize();
+  let output = output_dir.canonicalize();
+  matches!((default, output), (Ok(default), Ok(output)) if output.starts_with(&default))
 }
 
 #[derive(Debug)]
@@ -466,6 +511,28 @@ echo "{\"reason\":\"compiler-artifact\",\"target\":{\"kind\":[\"bin\"],\"name\":
     let metadata: serde_json::Value = serde_json::from_slice(&metadata.stdout).unwrap();
     let copies = metadata["packages"].as_array().unwrap().iter().filter(|package| package["name"] == "kahuna-core").count();
     assert_eq!(copies, 1, "kahuna-core must resolve to one path");
+  }
+
+  #[test]
+  fn the_catalog_a_live_host_reads_is_the_catalog_of_the_compiler() {
+    let resolved = resolve_libraries(&InstrumentMetadata::from_file(&golden_synth().join(INSTRUMENT_FILE)).unwrap(), &output_dir("catalog")).unwrap();
+    let written = serde_json::to_value(&resolved.catalog).unwrap();
+
+    let read: StaticCatalog = serde_json::from_str(&written.to_string()).unwrap();
+
+    assert_eq!(serde_json::to_value(&read).unwrap(), written);
+    assert_eq!(read.units().len(), resolved.catalog.units().len());
+  }
+
+  /// Slow: like `building_the_golden_instrument_produces_an_executable`.
+  #[test]
+  #[ignore = "runs cargo build --release on the generated live host"]
+  fn building_the_live_host_needs_no_readable_patch() {
+    let instrument_dir = golden_synth_with_patch("live-host", |_| "not json".to_string());
+
+    let host = build_live_host(&instrument_dir, &output_dir("live-host-build")).unwrap();
+
+    assert!(host.executable.is_file(), "{}", host.executable.display());
   }
 
   #[test]

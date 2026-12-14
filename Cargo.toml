@@ -4,6 +4,7 @@ members = [
     "golden_output",
     "kahuna-core",
     "kahuna-engine",
+    "kahuna-live",
     "kahuna-unit",
     "kahuna-patch",
     "kahuna-runtime",
