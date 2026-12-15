@@ -38,7 +38,7 @@ pub fn parse_instrument_metadata(db: &dyn salsa::Database, file: File) -> Option
                 db,
                 format!(
                     "Loaded instrument '{}' by {} (version {})",
-                    metadata.name, metadata.vendor, metadata.version
+                    metadata.name, metadata.creator, metadata.version
                 ),
             );
             Some(metadata)

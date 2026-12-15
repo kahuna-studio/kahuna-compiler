@@ -375,7 +375,7 @@ pub mod test_support {
     static CATALOG: OnceLock<StaticCatalog> = OnceLock::new();
     CATALOG.get_or_init(|| {
       let directory = std::env::temp_dir().join(format!("kahuna-std-catalog-{}", std::process::id()));
-      let metadata = "name = \"std-catalog\"\nvendor = \"kahuna-studio\"\nhandle = \"std-catalog\"\nversion = \"0.1.0\"\n".parse::<InstrumentMetadata>().unwrap();
+      let metadata = "name = \"std-catalog\"\nhandle = \"std-catalog\"\ncreator = \"kahuna-studio\"\nversion = \"0.1.0\"\n".parse::<InstrumentMetadata>().unwrap();
       resolve_libraries(&metadata, &directory).unwrap().catalog
     })
   }
@@ -387,7 +387,7 @@ mod tests {
   use kahuna_patch::catalog::UnitCatalog;
 
   fn metadata() -> InstrumentMetadata {
-    "name = \"bare-synth\"\nvendor = \"kahuna-studio\"\nhandle = \"bare-synth\"\nversion = \"0.1.0\"\n".parse::<InstrumentMetadata>().unwrap()
+    "name = \"bare-synth\"\nhandle = \"bare-synth\"\ncreator = \"kahuna-studio\"\nversion = \"0.1.0\"\n".parse::<InstrumentMetadata>().unwrap()
   }
 
   fn scratch_dir(name: &str) -> PathBuf {

@@ -63,7 +63,7 @@ mod tests {
   fn generates_the_registry_of_the_standard_library() {
     let source = generate_registry_source(std_catalog()).unwrap();
 
-    if source != EXPECTED {
+    if source != EXPECTED.replace("\r\n", "\n") {
       let actual = std::env::temp_dir().join("kahuna-std-registry.rs");
       std::fs::write(&actual, &source).unwrap();
       panic!(

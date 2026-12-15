@@ -49,7 +49,7 @@ An instrument lives in a directory:
 
 ```
 my-synth/                   instrument directory
-  instrument.toml           metadata: name, vendor, handle, version, [libraries] (not supported yet)
+  instrument.toml           metadata: name, creator, handle, version, [libraries] (not supported yet)
   parameters.json           hand-maintained parameter definitions (planned)
   patch.json                patch graph
   .kahuna/                  generated, regenerated on every compile, not committed
@@ -65,12 +65,12 @@ repository, and the Studio works the same way wherever they are.
 | Key           | Required | Meaning                                                          |
 |---------------|----------|------------------------------------------------------------------|
 | `name`        | yes      | The name shown to people                                         |
-| `vendor`      | yes      | Handle of who made the instrument                                |
+| `creator`     | yes      | Handle of who made the instrument                                |
 | `handle`      | yes      | Handle of the instrument: name of the generated crate and executable |
 | `version`     | yes      | Semantic version                                                 |
 | `[libraries]` | no       | Unit libraries besides `kahuna-std` (not supported yet)          |
 
-A handle is kebab case: `[a-z][a-z0-9]*(-[a-z0-9]+)*`. `{vendor}/{handle}` identifies an instrument, written like a
+A handle is kebab case: `[a-z][a-z0-9]*(-[a-z0-9]+)*`. `{creator}/{handle}` identifies an instrument, written like a
 unit reference. Other keys are rejected. `kahuna_patch::instrument` reads and writes the file, for the compiler and for
 other tools such as the Studio.
 

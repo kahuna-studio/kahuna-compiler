@@ -17,11 +17,11 @@ pub const INSTRUMENT_FILE: &str = "instrument.toml";
 pub struct InstrumentMetadata {
   /// The name shown to people.
   pub name: String,
-  /// Who made the instrument, in kebab case.
-  #[serde(rename = "vendor")]
-  pub vendor_handle: String,
   /// The technical name, in kebab case: the generated crate and the executable are called like this.
   pub handle: String,
+  /// Who made the instrument, in kebab case.
+  #[serde(rename = "creator")]
+  pub creator_handle: String,
   pub version: Version,
   /// Unit libraries this instrument uses, written like Cargo dependencies
   /// (`kahuna-std = "0.1"`, `my-units = { path = "../my-units" }`, ...).
@@ -30,9 +30,9 @@ pub struct InstrumentMetadata {
 }
 
 impl InstrumentMetadata {
-  /// What identifies the instrument: `{vendor}/{handle}`.
+  /// What identifies the instrument: `{creator}/{handle}`.
   pub fn id(&self) -> String {
-    format!("{}/{}", self.vendor_handle, self.handle)
+    format!("{}/{}", self.creator_handle, self.handle)
   }
 
   /// Reads `instrument.toml` from an instrument directory.
@@ -56,7 +56,7 @@ impl FromStr for InstrumentMetadata {
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 struct InstrumentFile {
   name: String,
-  vendor: String,
+  creator: String,
   handle: String,
   version: Version,
   #[serde(default)]
@@ -70,13 +70,13 @@ impl TryFrom<InstrumentFile> for InstrumentMetadata {
     if file.name.trim().is_empty() {
       return Err("name cannot be empty".to_string());
     }
-    ensure_handle("vendor", &file.vendor)?;
+    ensure_handle("creator", &file.creator)?;
     ensure_handle("handle", &file.handle)?;
 
     Ok(Self {
       name: file.name,
-      vendor_handle: file.vendor,
       handle: file.handle,
+      creator_handle: file.creator,
       version: file.version,
       libraries: file.libraries,
     })
@@ -103,7 +103,7 @@ fn is_handle(text: &str) -> bool {
 mod tests {
   use super::*;
 
-  const VALID: &str = "name = \"Aurora Veil\"\nvendor = \"kahuna-studio\"\nhandle = \"aurora-veil\"\nversion = \"0.1.0\"\n";
+  const VALID: &str = "name = \"Aurora Veil\"\nhandle = \"aurora-veil\"\ncreator = \"kahuna-studio\"\nversion = \"0.1.0\"\n";
 
   fn parse(fields: &str) -> Result<InstrumentMetadata, String> {
     fields.parse::<InstrumentMetadata>().map_err(|error| error.to_string())
@@ -136,7 +136,7 @@ mod tests {
   fn handles_must_be_kebab_case() {
     for handle in ["", "My Company", "my_company", "-me", "me-", "a--b", "1up"] {
       let error = with("kahuna-studio", handle).unwrap_err();
-      assert!(error.contains("vendor must be kebab case"), "{handle}: {error}");
+      assert!(error.contains("creator must be kebab case"), "{handle}: {error}");
       let error = with("\"aurora-veil\"", &format!("\"{handle}\"")).unwrap_err();
       assert!(error.contains("handle must be kebab case"), "{handle}: {error}");
     }

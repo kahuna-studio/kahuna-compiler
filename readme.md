@@ -68,7 +68,7 @@ An instrument is a directory with two files and no code:
 
 ```
 my-synth/
-  instrument.toml     name, vendor, handle, version
+  instrument.toml     name, creator, handle, version
   patch.json          the patch graph: units, and the cables between them
 ```
 
@@ -76,8 +76,8 @@ my-synth/
 
 ```toml
 name = "My Synth"
-vendor = "jane-doe"
 handle = "my-synth"
+creator = "jane-doe"
 version = "0.1.0"
 ```
 

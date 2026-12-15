@@ -144,7 +144,7 @@ fn the_engine_features_fixture_is_what_the_generator_writes() {
     let generated = generate_instrument_crate(&instrument_dir("engine-features"), &output).unwrap();
 
     let source = fs::read_to_string(generated.crate_dir.join("src/patch.rs")).unwrap();
-    let fixture = fs::read_to_string(instrument_dir("engine-features").join("expected-patch.rs")).unwrap();
+    let fixture = fs::read_to_string(instrument_dir("engine-features").join("expected-patch.rs")).unwrap().replace("\r\n", "\n");
     assert_eq!(source, fixture, "copy the new patch.rs over expected-patch.rs if the change is intended");
     let _ = fs::remove_dir_all(output);
 }

@@ -19,8 +19,8 @@ fn the_schema_file_is_the_schema_of_the_types() {
         fs::write(&path, &generated).unwrap();
     }
 
-    let on_disk = fs::read_to_string(&path).unwrap_or_default();
-    assert!(on_disk == generated, "schemas/patch.schema.json is out of date: run `UPDATE_SCHEMA=1 cargo test -p kahuna-compiler --test patch_schema`");
+    let on_disk = fs::read_to_string(&path).unwrap_or_default().replace("\r\n", "\n");
+    assert_eq!(on_disk, generated, "schemas/patch.schema.json is out of date: run `UPDATE_SCHEMA=1 cargo test -p kahuna-compiler --test patch_schema`");
 }
 
 #[test]
