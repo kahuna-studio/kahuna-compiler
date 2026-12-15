@@ -420,6 +420,7 @@ Known limitation: the audio callback and the patch's I/O nodes share the output 
 | `kahuna-patch`        | Patch format, unit catalog and patch analysis, shared by backends     |
 | `kahuna-engine`       | Runs a patch without compiling it                                     |
 | `kahuna-live`         | The host of `kahuna-compiler live`: message channel and file watching |
+| `kahuna-examples`     | The instruments of `examples/`, embedded as whole directories; the Studio depends on it |
 | `kahuna-std`          | Ready-made units, importable like any other library                   |
 | `kahuna-compiler`     | CLI and library: instrument compiler, front end for Kahuna source              |
 | `kahuna-plugin`       | Planned: bridges `{instrument}` to `nice-plug`                        |

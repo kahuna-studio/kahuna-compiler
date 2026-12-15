@@ -160,6 +160,10 @@ cargo run -p kahuna-compiler -- live /tmp/nebula-live --watch
 `cargo test` generates the crate of every instrument in `examples/`, so an example that no longer compiles fails the
 tests.
 
+The crate `kahuna-examples` embeds `examples/` as whole directories, so a tool (the Studio) ships the examples that match
+the format it reads: `kahuna_examples::examples()` lists them with their metadata and `Example::write_to(dir)` writes one
+to disk. It reads `examples/` through a relative path, so it works as a path or git dependency, not as a published crate.
+
 `kahuna-compiler --help` lists the other commands: `watch` and `manifest`, which writes the manifest of a unit
 library.
 
@@ -180,6 +184,7 @@ must exit with `Error: …` and status 1, never with a panic.
 | `kahuna-patch`       | Instrument and patch format, unit catalog and patch analysis    |
 | `kahuna-engine`      | Runs a patch without compiling it, with the same samples as the generated code, and changes it while it plays |
 | `kahuna-live`        | The host of `kahuna-compiler live`                              |
+| `kahuna-examples`    | The instruments of `examples/`, embedded, for tools such as the Studio |
 | `kahuna-std`         | Standard unit library                                           |
 | `kahuna-runtime`     | Starts and stops an instrument on audio (cpal) and MIDI (midir) devices |
 | `golden_output`      | Hand-written instrument that the generated code is compared to  |
