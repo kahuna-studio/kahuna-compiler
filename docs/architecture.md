@@ -49,7 +49,7 @@ An instrument lives in a directory:
 
 ```
 my-synth/                   instrument directory
-  instrument.toml           metadata: name, vendor, version, [libraries] (not supported yet)
+  instrument.toml           metadata: name, vendor, handle, version, [libraries] (not supported yet)
   parameters.json           hand-maintained parameter definitions (planned)
   patch.json                patch graph
   .kahuna/                  generated, regenerated on every compile, not committed
@@ -60,7 +60,21 @@ my-synth/                   instrument directory
 There is no Rust in the instrument directory. Units come from libraries, which live anywhere on disk or in a
 repository, and the Studio works the same way wherever they are.
 
-`instrument.toml` is simple, flat, hand-written metadata. `patch.json` and `parameters.json` are
+`instrument.toml` is simple, flat, hand-written metadata:
+
+| Key           | Required | Meaning                                                          |
+|---------------|----------|------------------------------------------------------------------|
+| `name`        | yes      | The name shown to people                                         |
+| `vendor`      | yes      | Handle of who made the instrument                                |
+| `handle`      | yes      | Handle of the instrument: name of the generated crate and executable |
+| `version`     | yes      | Semantic version                                                 |
+| `[libraries]` | no       | Unit libraries besides `kahuna-std` (not supported yet)          |
+
+A handle is kebab case: `[a-z][a-z0-9]*(-[a-z0-9]+)*`. `{vendor}/{handle}` identifies an instrument, written like a
+unit reference. Other keys are rejected. `kahuna_patch::instrument` reads and writes the file, for the compiler and for
+other tools such as the Studio.
+
+`patch.json` and `parameters.json` are
 both structured and both touched by tooling (the Studio writes patches; the compiler can seed parameter
 suggestions). The format of `patch.json` is specified in [patch-format.md](patch-format.md); its JSON Schema is
 generated from the types of the compiler.
@@ -85,11 +99,11 @@ kahuna-compiler build my-synth/
 2. It empties `.kahuna/rust/`, except cargo's `target/` and `Cargo.lock`.
 3. It locates every library (`kahuna-std` for now) via `cargo metadata`, and reads their manifests.
 4. It validates the patch against the collected manifests and generates `patch.rs`.
-5. It writes a crate with the name of the instrument to `.kahuna/rust/`: `Cargo.toml`, `src/lib.rs` (the patch as
+5. It writes a crate named after the handle of the instrument to `.kahuna/rust/`: `Cargo.toml`, `src/lib.rs` (the patch as
    a module), `src/patch.rs` and `src/main.rs` (a standalone executable with MIDI input and audio output).
 6. It runs `cargo build --release` on the crate. Cargo's output is shown while it runs, and the executable is
    taken from cargo's `compiler-artifact` message.
-7. It copies the executable to `.kahuna/bin/{name}`. A failed build leaves the executable of an earlier build in
+7. It copies the executable to `.kahuna/bin/{handle}`. A failed build leaves the executable of an earlier build in
    place.
 
 `--output-dir` puts the generated files somewhere other than `.kahuna/`. An instrument that builds into the default
@@ -287,7 +301,7 @@ DAW's buffer callback or by `cpal` directly — that's decided entirely in `{ins
 
 ## Patch analysis
 
-`kahuna-patch` holds what does not depend on how a patch is run: the types of `patch.json`, the interface of the unit
+`kahuna-patch` holds what does not depend on how a patch is run: the types of `instrument.toml` and `patch.json`, the interface of the unit
 catalog, and `analyze`, which validates a patch against a catalog and returns its nodes in the order they run, each
 with its unit, its lanes and resolved inputs. Two backends read this result, the code generator of the compiler and
 the engine (`kahuna-engine`), so both agree on which patches are valid and what they mean. The catalog is built from

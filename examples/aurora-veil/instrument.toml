@@ -1,3 +1,4 @@
-name = "aurora-veil"
-vendor = "Kahuna Studio"
+name = "Aurora Veil"
+vendor = "kahuna-studio"
+handle = "aurora-veil"
 version = "0.1.0"

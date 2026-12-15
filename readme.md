@@ -16,7 +16,7 @@ What works today:
 - **Instrument compilation.** `kahuna-compiler build` turns an instrument directory (`instrument.toml` and
   `patch.json`) into a Rust crate: a `Patch` type with the processing code for the whole graph, including polyphonic
   voice regions, and a `main.rs` that runs it with MIDI input and audio output. `build` then runs
-  `cargo build --release` on the crate and copies the standalone executable to `.kahuna/bin/<name>`. An instrument
+  `cargo build --release` on the crate and copies the standalone executable to `.kahuna/bin/<handle>`. An instrument
   without a `.gitignore` gets one that ignores `.kahuna/`.
 - **Live patching.** `kahuna-compiler live` plays an instrument and changes its patch while it plays, without a new
   build: nodes that stay keep their state. The Studio sends changes as JSON messages; with `--watch` every save of
@@ -68,8 +68,17 @@ An instrument is a directory with two files and no code:
 
 ```
 my-synth/
-  instrument.toml     name, vendor, version
+  instrument.toml     name, vendor, handle, version
   patch.json          the patch graph: units, and the cables between them
+```
+
+`instrument.toml` holds the metadata of the instrument:
+
+```toml
+name = "My Synth"
+vendor = "jane-doe"
+handle = "my-synth"
+version = "0.1.0"
 ```
 
 The patch wires together units: modules (oscillators, envelopes, filters), converters (a MIDI event stream into a
@@ -168,7 +177,7 @@ must exit with `Error: …` and status 1, never with a panic.
 | `kahuna-core`        | Unit and patch abstractions, stream and port types; units behind a common interface |
 | `kahuna-unit`        | The `#[kahuna_*]` attribute macros                              |
 | `kahuna-unit-syntax` | Parser for unit declarations, shared by macros and compiler     |
-| `kahuna-patch`       | Patch format, unit catalog and patch analysis                   |
+| `kahuna-patch`       | Instrument and patch format, unit catalog and patch analysis    |
 | `kahuna-engine`      | Runs a patch without compiling it, with the same samples as the generated code, and changes it while it plays |
 | `kahuna-live`        | The host of `kahuna-compiler live`                              |
 | `kahuna-std`         | Standard unit library                                           |

@@ -15,7 +15,7 @@ use kahuna_patch::patch_graph::PatchGraph;
 use crate::compilation_steps::patch_code_parser::parse_patch_code;
 use crate::inputs::{File, Workspace};
 use crate::diagnostics::{Diagnostic, Log};
-use crate::compilation_steps::instrument_file_parser::instrument_metadata::InstrumentMetadata;
+use kahuna_patch::instrument::InstrumentMetadata;
 
 thread_local! {
     static LOG: RefCell<Vec<&'static str>> = RefCell::new(Vec::new());
@@ -110,8 +110,8 @@ pub fn parse_instrument_metadata_tracked(db: &dyn salsa::Database, file: File) -
             Log::info(
                 db,
                 format!(
-                    "Loaded instrument '{}' by {} (version {})",
-                    metadata.name, metadata.vendor, metadata.version
+                    "Loaded instrument '{}' ({}, version {})",
+                    metadata.name, metadata.id(), metadata.version
                 ),
             );
             Some(metadata)

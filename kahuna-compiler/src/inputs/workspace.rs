@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
-pub const INSTRUMENT_FILE: &str = "instrument.toml";
+pub use kahuna_patch::instrument::INSTRUMENT_FILE;
+
 const PATCH_FILE: &str = "patch.json";
 
 /// A file below the instrument directory. `contents == None` means the file does not exist.

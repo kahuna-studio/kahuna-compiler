@@ -19,7 +19,7 @@ use kahuna_unit_syntax::{is_valid_unit_id, port_value_alias};
 use crate::compilation_steps::crate_writer::crate_writer::{
   crate_dir, path_specification, toolchain_crate_dir, write_probe_crate, CargoDependency,
 };
-use crate::compilation_steps::instrument_file_parser::instrument_metadata::InstrumentMetadata;
+use kahuna_patch::instrument::InstrumentMetadata;
 use crate::compilation_steps::library_manifest_generator::library_manifest::{
   LibraryManifest, PortDirection, PortEntry, StreamType, UnitEntry, UnitKind, FORMAT_VERSION, LIBRARY_MANIFEST_FILE,
 };
@@ -375,7 +375,7 @@ pub mod test_support {
     static CATALOG: OnceLock<StaticCatalog> = OnceLock::new();
     CATALOG.get_or_init(|| {
       let directory = std::env::temp_dir().join(format!("kahuna-std-catalog-{}", std::process::id()));
-      let metadata = InstrumentMetadata::from_str("name = \"std-catalog\"\nvendor = \"Kahuna Studio\"\nversion = \"0.1.0\"\n").unwrap();
+      let metadata = "name = \"std-catalog\"\nvendor = \"kahuna-studio\"\nhandle = \"std-catalog\"\nversion = \"0.1.0\"\n".parse::<InstrumentMetadata>().unwrap();
       resolve_libraries(&metadata, &directory).unwrap().catalog
     })
   }
@@ -387,7 +387,7 @@ mod tests {
   use kahuna_patch::catalog::UnitCatalog;
 
   fn metadata() -> InstrumentMetadata {
-    InstrumentMetadata::from_str("name = \"bare-synth\"\nvendor = \"Kahuna Studio\"\nversion = \"0.1.0\"\n").unwrap()
+    "name = \"bare-synth\"\nvendor = \"kahuna-studio\"\nhandle = \"bare-synth\"\nversion = \"0.1.0\"\n".parse::<InstrumentMetadata>().unwrap()
   }
 
   fn scratch_dir(name: &str) -> PathBuf {

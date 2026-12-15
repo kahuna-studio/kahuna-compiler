@@ -1,3 +1,4 @@
 name = "engine-features"
-vendor = "Kahuna Studio"
+vendor = "kahuna-studio"
+handle = "engine-features"
 version = "0.1.0"

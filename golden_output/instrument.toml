@@ -1,3 +1,4 @@
 name = "kahuna-synth"
-vendor = "Kahuna Studio"
+vendor = "kahuna-studio"
+handle = "kahuna-synth"
 version = "0.1.0"

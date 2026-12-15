@@ -1,3 +1,4 @@
-name = "nebula-stack"
-vendor = "Kahuna Studio"
+name = "Nebula Stack"
+vendor = "kahuna-studio"
+handle = "nebula-stack"
 version = "0.1.0"

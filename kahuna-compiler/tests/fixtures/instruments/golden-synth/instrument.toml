@@ -1,3 +1,4 @@
 name = "golden-synth"
-vendor = "Kahuna Studio"
+vendor = "kahuna-studio"
+handle = "golden-synth"
 version = "0.1.0"

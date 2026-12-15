@@ -10,7 +10,7 @@ use crate::compilation_steps::cargo_runner::cargo_runner::{build_release, cargo_
 use crate::compilation_steps::output_files::output_files::{ensure_gitignore, install_executable};
 use crate::compilation_steps::crate_writer::crate_writer::{clean_project, crate_dir, host_package_name, write_crate, write_host_crate};
 use crate::compilation_steps::registry_generator::registry_generator::generate_registry_source;
-use crate::compilation_steps::instrument_file_parser::instrument_metadata::InstrumentMetadata;
+use kahuna_patch::instrument::InstrumentMetadata;
 use crate::compilation_steps::library_resolver::library_resolver::{resolve_libraries, ResolvedLibraries};
 use crate::compilation_steps::patch_code_generator::patch_code_generator::generate_patch_source;
 use kahuna_patch::catalog::StaticCatalog;
@@ -22,12 +22,11 @@ pub const PATCH_FILE: &str = "patch.json";
 /// Where generated files go by default: a disposable directory inside the instrument directory.
 pub const GENERATED_DIR: &str = ".kahuna";
 
-const INSTRUMENT_FILE: &str = "instrument.toml";
 
 #[derive(Debug)]
 pub struct GeneratedPatch {
-  /// The name from instrument.toml.
-  pub instrument_name: String,
+  /// The instrument handle from instrument.toml.
+  pub instrument_handle: String,
   /// The contents of `patch.rs`.
   pub source: String,
   /// Units patches can't use yet, with the reason. Warnings, not errors.
@@ -36,8 +35,8 @@ pub struct GeneratedPatch {
 
 #[derive(Debug)]
 pub struct GeneratedCrate {
-  /// The name from instrument.toml.
-  pub instrument_name: String,
+  /// The instrument handle from instrument.toml.
+  pub instrument_handle: String,
   /// `{output_dir}/rust`: a crate that `cargo build` can build.
   pub crate_dir: PathBuf,
   /// Units patches can't use yet, with the reason. Warnings, not errors.
@@ -46,8 +45,8 @@ pub struct GeneratedCrate {
 
 #[derive(Debug)]
 pub struct LoadedInstrument {
-  /// The name from instrument.toml.
-  pub instrument_name: String,
+  /// The instrument handle from instrument.toml.
+  pub instrument_handle: String,
   pub graph: PatchGraph,
   /// The units the patch can use.
   pub catalog: StaticCatalog,
@@ -61,7 +60,7 @@ pub struct LoadedInstrument {
 pub fn load_instrument(instrument_dir: &Path, output_dir: &Path) -> Result<LoadedInstrument> {
   let inputs = read_inputs(instrument_dir, output_dir)?;
   Ok(LoadedInstrument {
-    instrument_name: inputs.metadata.name,
+    instrument_handle: inputs.metadata.handle,
     graph: inputs.graph,
     catalog: inputs.resolved.catalog,
     unsupported_units: inputs.resolved.unsupported_units,
@@ -77,7 +76,7 @@ pub fn load_instrument(instrument_dir: &Path, output_dir: &Path) -> Result<Loade
 pub fn generate_instrument_patch(instrument_dir: &Path, output_dir: &Path) -> Result<GeneratedPatch> {
   let compiled = compile_patch(instrument_dir, output_dir)?;
   Ok(GeneratedPatch {
-    instrument_name: compiled.metadata.name,
+    instrument_handle: compiled.metadata.handle,
     source: compiled.source,
     unsupported_units: compiled.resolved.unsupported_units,
   })
@@ -92,7 +91,7 @@ pub fn generate_instrument_crate(instrument_dir: &Path, output_dir: &Path) -> Re
   let crate_dir = crate_dir(output_dir);
   write_crate(&crate_dir, &compiled.metadata, &compiled.resolved.dependencies, &compiled.source)?;
   Ok(GeneratedCrate {
-    instrument_name: compiled.metadata.name,
+    instrument_handle: compiled.metadata.handle,
     crate_dir,
     unsupported_units: compiled.resolved.unsupported_units,
   })
@@ -104,8 +103,8 @@ pub const LIVE_DIR: &str = "live";
 
 #[derive(Debug)]
 pub struct LiveHost {
-  /// The name from instrument.toml.
-  pub instrument_name: String,
+  /// The instrument handle from instrument.toml.
+  pub instrument_handle: String,
   /// The executable in cargo's `target/` directory, see `kahuna_live::run_host` for its command line.
   pub executable: PathBuf,
   /// Units patches can't use yet, with the reason. Warnings, not errors.
@@ -116,7 +115,7 @@ pub struct LiveHost {
 /// `{output_dir}/rust/`. It reads `instrument.toml` only: the host reads the patch when it runs, so a
 /// patch with errors can be opened and fixed.
 pub fn build_live_host(instrument_dir: &Path, output_dir: &Path) -> Result<LiveHost> {
-  let metadata = InstrumentMetadata::from_file(&instrument_dir.join(INSTRUMENT_FILE))?;
+  let metadata = InstrumentMetadata::from_dir(instrument_dir)?;
   let crate_dir = crate_dir(output_dir);
   clean_project(&crate_dir)?;
   let resolved = resolve_libraries(&metadata, output_dir)?;
@@ -128,9 +127,9 @@ pub fn build_live_host(instrument_dir: &Path, output_dir: &Path) -> Result<LiveH
     ensure_gitignore(instrument_dir)?;
   }
   let executable = build_release(&cargo_program(), &crate_dir, &host_package_name(&metadata))
-    .wrap_err_with(|| format!("Cannot build the live host of '{}' in {}", metadata.name, crate_dir.display()))?;
+    .wrap_err_with(|| format!("Cannot build the live host of '{}' in {}", metadata.handle, crate_dir.display()))?;
   Ok(LiveHost {
-    instrument_name: metadata.name,
+    instrument_handle: metadata.handle,
     executable,
     unsupported_units: resolved.unsupported_units,
   })
@@ -144,11 +143,11 @@ fn is_inside_default_dir(instrument_dir: &Path, output_dir: &Path) -> bool {
 
 #[derive(Debug)]
 pub struct BuildReport {
-  /// The name from instrument.toml.
-  pub instrument_name: String,
+  /// The instrument handle from instrument.toml.
+  pub instrument_handle: String,
   /// `{output_dir}/rust`: the generated crate.
   pub crate_dir: PathBuf,
-  /// The copy of the executable in `{output_dir}/bin/{name}`: the file to start.
+  /// The copy of the executable in `{output_dir}/bin/{instrument_handle}`: the file to start.
   pub artifact: PathBuf,
   /// The executable in cargo's own `target/` directory.
   pub executable: PathBuf,
@@ -157,7 +156,7 @@ pub struct BuildReport {
 }
 
 /// Generates the crate with `generate_instrument_crate`, builds it with `cargo build --release` and
-/// copies the executable to `{output_dir}/bin/{name}`. Cargo's progress and compiler messages go to
+/// copies the executable to `{output_dir}/bin/{instrument_handle}`. Cargo's progress and compiler messages go to
 /// stderr while it runs. When the build fails, the error says where the generated code is, because
 /// that is what the compiler messages refer to, and the executable of an earlier build stays.
 ///
@@ -173,17 +172,17 @@ fn build_instrument_with_cargo(cargo: &OsStr, instrument_dir: &Path, output_dir:
   if is_default_output_dir(instrument_dir, &output_dir) {
     ensure_gitignore(instrument_dir)?;
   }
-  let executable = build_release(cargo, &generated.crate_dir, &generated.instrument_name).wrap_err_with(|| {
+  let executable = build_release(cargo, &generated.crate_dir, &generated.instrument_handle).wrap_err_with(|| {
     format!(
       "Cannot build '{}': cargo failed on the generated crate. Errors refer to {}, generated from {}",
-      generated.instrument_name,
+      generated.instrument_handle,
       generated.crate_dir.join("src/patch.rs").display(),
       instrument_dir.join(PATCH_FILE).display()
     )
   })?;
-  let artifact = install_executable(&executable, &output_dir, &generated.instrument_name)?;
+  let artifact = install_executable(&executable, &output_dir, &generated.instrument_handle)?;
   Ok(BuildReport {
-    instrument_name: generated.instrument_name,
+    instrument_handle: generated.instrument_handle,
     crate_dir: generated.crate_dir,
     artifact,
     executable,
@@ -215,7 +214,7 @@ struct Inputs {
 }
 
 fn read_inputs(instrument_dir: &Path, output_dir: &Path) -> Result<Inputs> {
-  let metadata = InstrumentMetadata::from_file(&instrument_dir.join(INSTRUMENT_FILE))?;
+  let metadata = InstrumentMetadata::from_dir(instrument_dir)?;
   let graph = read_patch_graph(&instrument_dir.join(PATCH_FILE))?;
 
   // inputs are read and parsed: from here on the output directory is ours to change
@@ -232,6 +231,7 @@ fn read_patch_graph(path: &Path) -> Result<PatchGraph> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use kahuna_patch::instrument::INSTRUMENT_FILE;
   use crate::compilation_steps::crate_writer::crate_writer::GENERATED_NOTICE;
 
   fn golden_synth() -> PathBuf {
@@ -264,7 +264,7 @@ mod tests {
   fn generates_the_golden_patch() {
     let generated = generate_instrument_patch(&golden_synth(), &output_dir("golden")).unwrap();
 
-    assert_eq!(generated.instrument_name, "golden-synth");
+    assert_eq!(generated.instrument_handle, "golden-synth");
     let source = &generated.source;
     assert!(contains_code(source, "for lane in 0..self.poly_0_lanes"), "{source}");
     assert!(contains_code(source, "self.state.merge_0__out[..frames].fill(Default::default())"), "{source}");
@@ -307,7 +307,7 @@ mod tests {
 
     let generated = generate_instrument_crate(&golden_synth(), &output_dir).unwrap();
 
-    assert_eq!(generated.instrument_name, "golden-synth");
+    assert_eq!(generated.instrument_handle, "golden-synth");
     assert_eq!(generated.crate_dir, output_dir.join("rust"));
     for file in ["Cargo.toml", "src/lib.rs", "src/patch.rs", "src/main.rs"] {
       let contents = fs::read_to_string(generated.crate_dir.join(file)).unwrap();
@@ -400,7 +400,7 @@ echo "{\"reason\":\"compiler-artifact\",\"target\":{\"kind\":[\"bin\"],\"name\":
 
       let report = build_instrument_with_cargo(cargo.as_os_str(), &golden_synth(), &output_dir).unwrap();
 
-      assert_eq!(report.instrument_name, "golden-synth");
+      assert_eq!(report.instrument_handle, "golden-synth");
       assert_eq!(report.crate_dir, output_dir.join("rust"));
       assert_eq!(report.executable, cargo.parent().unwrap().join("golden-synth"));
       assert_eq!(report.artifact, output_dir.canonicalize().unwrap().join("bin").join(format!("golden-synth{}", std::env::consts::EXE_SUFFIX)));
@@ -515,7 +515,7 @@ echo "{\"reason\":\"compiler-artifact\",\"target\":{\"kind\":[\"bin\"],\"name\":
 
   #[test]
   fn the_catalog_a_live_host_reads_is_the_catalog_of_the_compiler() {
-    let resolved = resolve_libraries(&InstrumentMetadata::from_file(&golden_synth().join(INSTRUMENT_FILE)).unwrap(), &output_dir("catalog")).unwrap();
+    let resolved = resolve_libraries(&InstrumentMetadata::from_dir(&golden_synth()).unwrap(), &output_dir("catalog")).unwrap();
     let written = serde_json::to_value(&resolved.catalog).unwrap();
 
     let read: StaticCatalog = serde_json::from_str(&written.to_string()).unwrap();

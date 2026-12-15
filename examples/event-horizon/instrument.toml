@@ -1,3 +1,4 @@
-name = "event-horizon"
-vendor = "Kahuna Studio"
+name = "Event Horizon"
+vendor = "kahuna-studio"
+handle = "event-horizon"
 version = "0.1.0"
