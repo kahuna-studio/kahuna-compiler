@@ -29,35 +29,35 @@ data (such as node positions) in the file.
 }
 ```
 
-| Field      | Required | Meaning |
-|------------|----------|---------|
-| `nodes`    | yes      | The nodes outside of all regions. A region lists the nodes inside of it. |
+| Field      | Required | Meaning                                                                                       |
+|------------|----------|-----------------------------------------------------------------------------------------------|
+| `nodes`    | yes      | The nodes outside of all regions. A region lists the nodes inside of it.                      |
 | `edges`    | no       | The cables, one flat list for the whole patch. Nodes inside of regions are named by their id. |
-| `defaults` | no       | The values of input ports without a connection, by port. |
+| `defaults` | no       | The values of input ports without a connection, by port.                                      |
 
 ### Nodes
 
 Every node has an `id` and a `kind`; the other fields depend on the kind.
 
-| `kind`      | Fields | Meaning |
-|-------------|--------|---------|
-| `interface` | `interface`: `midi_in`, `midi_out`, `audio_in` or `audio_out` | The way into or out of the instrument. Not allowed inside a region. |
-| `module`    | `unit`: `library/name` | A unit with state that processes signals, like `kahuna-std/adsr`. |
-| `converter` | `unit` | Turns one kind of stream into another, like `kahuna-std/to-freq`. One input, one output. |
-| `operator`  | `unit` | A value operator without state, like `kahuna-std/multiply`. |
-| `region`    | `region`: `library/name`, `lanes`: integer of at least 1, `nodes`: list of nodes | A frame around nodes that run once per lane. Regions can be nested. |
-| `merge`     | `mode`: `average` or `sum` | Combines the lanes of the region it is listed in. The only way out of a region. Only inside a region. |
+| `kind`      | Fields                                                                           | Meaning                                                                                               |
+|-------------|----------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------|
+| `interface` | `interface`: `midi_in`, `midi_out`, `audio_in` or `audio_out`                    | The way into or out of the instrument. Not allowed inside a region.                                   |
+| `module`    | `unit`: `library/name`                                                           | A unit with state that processes signals, like `kahuna-std/adsr`.                                     |
+| `converter` | `unit`                                                                           | Turns one kind of stream into another, like `kahuna-std/to-freq`. One input, one output.              |
+| `operator`  | `unit`                                                                           | A value operator without state, like `kahuna-std/multiply`.                                           |
+| `region`    | `region`: `library/name`, `lanes`: integer of at least 1, `nodes`: list of nodes | A frame around nodes that run once per lane. Regions can be nested.                                   |
+| `merge`     | `mode`: `average` or `sum`                                                       | Combines the lanes of the region it is listed in. The only way out of a region. Only inside a region. |
 
 The `kind` of a node has to match the kind of its unit in the library: a `module` cannot name a converter.
 
 ### Interface ports
 
-| `interface` | Ports | Stream |
-|-------------|-------|--------|
-| `midi_in`   | output `midi_events` | events (`MidiEvent`) |
-| `midi_out`  | input `midi_events`, required | events (`MidiEvent`) |
-| `audio_in`  | outputs `left` and `right` | signal (`f32`) |
-| `audio_out` | input `in`, required, played on both channels | signal (`f32`) |
+| `interface` | Ports                                                                         | Stream               |
+|-------------|-------------------------------------------------------------------------------|----------------------|
+| `midi_in`   | output `midi_events`                                                          | events (`MidiEvent`) |
+| `midi_out`  | input `midi_events`, required                                                 | events (`MidiEvent`) |
+| `audio_in`  | outputs `left` and `right`                                                    | signal (`f32`)       |
+| `audio_out` | inputs `left` and `right`, both required; connect one output to both for mono | signal (`f32`)       |
 
 Events of a region reach `midi_out` through a merge with the mode `sum`.
 
@@ -88,19 +88,19 @@ and is not checked against a value.
 
 ## Rules the compiler checks
 
-| Rule | Error contains |
-|------|----------------|
-| Node ids are unique across the patch, including those inside of regions. | `duplicate node id` |
-| A node id starts with a letter or `_` and has letters, digits, `_` and `-`; two ids must not become the same identifier once `-` is `_`. | `is not valid`, `would both become` |
-| Every edge and every default names an existing node and an existing port. | `unknown node`, `does not exist`, `has no input port` |
-| The units exist in the libraries of the instrument and have the kind of the node. | `uses unknown unit`, `has the wrong kind for unit` |
-| The edges form no cycle. | `contains a cycle` |
-| A source fits the port: the same kind of stream (events, signal or parameter; a value operator takes signals and parameters) and the same value type (`Unipolar` and `Bipolar` are `f32`). | `type mismatch` |
-| A required input has exactly one connection or a default. An optional input has at most one connection. An input that takes several connections has at least its minimum, indexed from 0 without gaps. | `needs exactly one connection`, `accepts at most one`, `needs at least`, `must be contiguous` |
-| A default or an amount only goes to a port that can take it: `f32` and `bool` parameters, not an input with several connections, a signal, an event or the input of a converter, a region, a merge or an interface. A modulated port needs a start value. | `default for`, `cannot be modulated`, `no value to start from` |
-| An interface is not inside a region. `lanes` is at least 1. A merge is inside a region and is fed by the lanes of that region. | `cannot be inside region`, `at least one lane`, `is outside of any region`, `needs input from the region` |
-| A node reads what is outside of all regions and the lanes of the regions it is in. What other lanes have produced reaches it only through a merge. | `reads the lanes of region`, `route it through a merge` |
-| A merge mode is `average` or `sum`; events only take `sum`. | `merge mode` |
+| Rule                                                                                                                                                                                                                                                      | Error contains                                                                                            |
+|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------|
+| Node ids are unique across the patch, including those inside of regions.                                                                                                                                                                                  | `duplicate node id`                                                                                       |
+| A node id starts with a letter or `_` and has letters, digits, `_` and `-`; two ids must not become the same identifier once `-` is `_`.                                                                                                                  | `is not valid`, `would both become`                                                                       |
+| Every edge and every default names an existing node and an existing port.                                                                                                                                                                                 | `unknown node`, `does not exist`, `has no input port`                                                     |
+| The units exist in the libraries of the instrument and have the kind of the node.                                                                                                                                                                         | `uses unknown unit`, `has the wrong kind for unit`                                                        |
+| The edges form no cycle.                                                                                                                                                                                                                                  | `contains a cycle`                                                                                        |
+| A source fits the port: the same kind of stream (events, signal or parameter; a value operator takes signals and parameters) and the same value type (`Unipolar` and `Bipolar` are `f32`).                                                                | `type mismatch`                                                                                           |
+| A required input has exactly one connection or a default. An optional input has at most one connection. An input that takes several connections has at least its minimum, indexed from 0 without gaps.                                                    | `needs exactly one connection`, `accepts at most one`, `needs at least`, `must be contiguous`             |
+| A default or an amount only goes to a port that can take it: `f32` and `bool` parameters, not an input with several connections, a signal, an event or the input of a converter, a region, a merge or an interface. A modulated port needs a start value. | `default for`, `cannot be modulated`, `no value to start from`                                            |
+| An interface is not inside a region. `lanes` is at least 1. A merge is inside a region and is fed by the lanes of that region.                                                                                                                            | `cannot be inside region`, `at least one lane`, `is outside of any region`, `needs input from the region` |
+| A node reads what is outside of all regions and the lanes of the regions it is in. What other lanes have produced reaches it only through a merge.                                                                                                        | `reads the lanes of region`, `route it through a merge`                                                   |
+| A merge mode is `average` or `sum`; events only take `sum`.                                                                                                                                                                                               | `merge mode`                                                                                              |
 
 ## Changing the format
 

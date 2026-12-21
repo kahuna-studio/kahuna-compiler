@@ -287,7 +287,13 @@ fn port_specs(behavior: &Behavior, sources: &[BufferRef]) -> (Vec<PortSpec>, Vec
         PortSpec::required("right", ValueKind::Signal, ValueType::f32()),
       ],
     ),
-    Behavior::AudioOut => (vec![PortSpec::required("in", ValueKind::Signal, ValueType::f32())], vec![]),
+    Behavior::AudioOut => (
+      vec![
+        PortSpec::required("left", ValueKind::Signal, ValueType::f32()),
+        PortSpec::required("right", ValueKind::Signal, ValueType::f32()),
+      ],
+      vec![],
+    ),
     Behavior::Region { spec, .. } | Behavior::Unit { spec } => (spec.inputs.clone(), spec.outputs.clone()),
     Behavior::Merge { .. } => {
       let merged = sources.first().map_or_else(ValueType::f32, |source| source.value_type.clone());

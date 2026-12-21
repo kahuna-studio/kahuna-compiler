@@ -229,7 +229,11 @@
     },
     {
       "from": "voices_merge_0.out",
-      "to": "audio_out_0.in"
+      "to": "audio_out_0.left"
+    },
+    {
+      "from": "voices_merge_0.out",
+      "to": "audio_out_0.right"
     },
     {
       "from": "morph_lfo_0.out",

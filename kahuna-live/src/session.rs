@@ -52,7 +52,8 @@ mod tests {
     /// What the outputs of an engine received.
     #[derive(Default)]
     struct Received {
-        audio: Vec<f32>,
+        left: Vec<f32>,
+        right: Vec<f32>,
         midi: usize,
         midi_released: bool,
     }
@@ -76,8 +77,10 @@ mod tests {
     }
 
     impl AudioOutputNode for NoDevices {
-        fn process(&mut self, left: &[f32], _: &[f32]) {
-            self.0.lock().unwrap().audio = left.to_vec();
+        fn process(&mut self, left: &[f32], right: &[f32]) {
+            let mut received = self.0.lock().unwrap();
+            received.left = left.to_vec();
+            received.right = right.to_vec();
         }
     }
 
@@ -140,13 +143,15 @@ mod tests {
                     {"id":"audio_out_0","kind":"interface","interface":"audio_out"}
                 ],"edges":[
                     {"from":"midi_in_0.midi_events","to":"midi_out_0.midi_events"},
-                    {"from":"audio_in_0.right","to":"audio_out_0.in"}
+                    {"from":"audio_in_0.right","to":"audio_out_0.left"},
+                    {"from":"audio_in_0.left","to":"audio_out_0.right"}
                 ]}"#,
             )
             .unwrap();
         engine.process(4);
 
-        assert_eq!(devices.0.lock().unwrap().audio, [0.75; 4]);
+        assert_eq!(devices.0.lock().unwrap().left, [0.75; 4]);
+        assert_eq!(devices.0.lock().unwrap().right, [0.25; 4]);
         assert_eq!(devices.0.lock().unwrap().midi, 1);
 
         session.apply_text(r#"{"nodes":[]}"#).unwrap();

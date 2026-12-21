@@ -330,8 +330,12 @@ fn emit_node_call(node: &AnalyzedNode) -> Result<TokenStream> {
       Ok(quote!(#instance.process(#(#channels),*);))
     }
     Behavior::AudioOut => {
-      let samples = read_expression(&only_connection(node)?.source, &node.run_domain);
-      Ok(quote!(#instance.process(#samples, #samples);))
+      let channels = node
+        .inputs
+        .iter()
+        .map(|input| Ok(read_expression(&first_connection(node, input)?.source, &node.run_domain)))
+        .collect::<Result<Vec<_>>>()?;
+      Ok(quote!(#instance.process(#(#channels),*);))
     }
     Behavior::Merge { mode } => emit_merge(node, *mode),
     Behavior::Unit { spec } => emit_unit_call(node, spec),
@@ -783,8 +787,12 @@ fn only_output(node: &AnalyzedNode) -> Result<&BufferRef> {
 fn only_connection(node: &AnalyzedNode) -> Result<&Connection> {
   node.inputs
     .first()
-    .and_then(|input| input.connections.first())
-    .ok_or_else(|| eyre!("node '{}' has no connected input", node.id))
+    .ok_or_else(|| eyre!("node '{}' has no input port", node.id))
+    .and_then(|input| first_connection(node, input))
+}
+
+fn first_connection<'node>(node: &'node AnalyzedNode, input: &'node ResolvedInput) -> Result<&'node Connection> {
+  input.connections.first().ok_or_else(|| eyre!("node '{}' has no connected input", node.id))
 }
 
 /// How the buffer's value type is named in generated code. The library resolver has checked that the path is valid Rust.
@@ -826,7 +834,8 @@ mod tests {
     { "from": "sine_osc_0.out", "to": "mult_0.in[0]" },
     { "from": "adsr_0.envelope", "to": "mult_0.in[1]" },
     { "from": "mult_0.out", "to": "merge_0.in" },
-    { "from": "merge_0.out", "to": "audio_out_0.in" }
+    { "from": "merge_0.out", "to": "audio_out_0.left" },
+    { "from": "merge_0.out", "to": "audio_out_0.right" }
   ]
 }
 "#;
@@ -845,7 +854,8 @@ mod tests {
     { "from": "unison_0.position", "to": "detune_0.input" },
     { "from": "detune_0.out", "to": "sine_osc_0.frequency" },
     { "from": "sine_osc_0.out", "to": "merge_0.in" },
-    { "from": "merge_0.out", "to": "audio_out_0.in" }
+    { "from": "merge_0.out", "to": "audio_out_0.left" },
+    { "from": "merge_0.out", "to": "audio_out_0.right" }
   ]
 }
 "#;
@@ -876,7 +886,8 @@ mod tests {
     { "from": "add_0.out", "to": "sine_osc_0.frequency" },
     { "from": "sine_osc_0.out", "to": "merge_inner_0.in" },
     { "from": "merge_inner_0.out", "to": "merge_0.in" },
-    { "from": "merge_0.out", "to": "audio_out_0.in" }
+    { "from": "merge_0.out", "to": "audio_out_0.left" },
+    { "from": "merge_0.out", "to": "audio_out_0.right" }
   ]
 }
 "#;
@@ -904,7 +915,8 @@ mod tests {
   "edges": [
     { "from": "unison_0.position", "to": "merge_0.in" },
     { "from": "merge_0.out", "to": "sine_osc_0.frequency" },
-    { "from": "sine_osc_0.out", "to": "audio_out_0.in" }
+    { "from": "sine_osc_0.out", "to": "audio_out_0.left" },
+    { "from": "sine_osc_0.out", "to": "audio_out_0.right" }
   ]
 }
 "#;
@@ -926,7 +938,8 @@ mod tests {
     { "from": "poly_0.out", "to": "merge_0.in" },
     { "from": "merge_0.out", "to": "freq_conv_0.midi_events" },
     { "from": "freq_conv_0.out", "to": "sine_osc_0.frequency" },
-    { "from": "sine_osc_0.out", "to": "audio_out_0.in" }
+    { "from": "sine_osc_0.out", "to": "audio_out_0.left" },
+    { "from": "sine_osc_0.out", "to": "audio_out_0.right" }
   ]
 }
 "#;
@@ -955,7 +968,8 @@ mod tests {
     { "from": "merge_inner_0.out", "to": "add_0.in[1]" },
     { "from": "add_0.out", "to": "sine_osc_0.frequency" },
     { "from": "sine_osc_0.out", "to": "merge_0.in" },
-    { "from": "merge_0.out", "to": "audio_out_0.in" }
+    { "from": "merge_0.out", "to": "audio_out_0.left" },
+    { "from": "merge_0.out", "to": "audio_out_0.right" }
   ]
 }
 "#;
@@ -1163,7 +1177,7 @@ mod tests {
 
   #[test]
   fn rejects_unmerged_poly_output() {
-    let json = SINE_PATCH.replace("\"to\": \"merge_0.in\"", "\"to\": \"audio_out_0.in\"");
+    let json = SINE_PATCH.replace("\"to\": \"merge_0.in\"", "\"to\": \"audio_out_0.left\"");
     let graph: PatchGraph = json.parse().unwrap();
 
     let error = generate_patch_source(&graph, std_catalog()).unwrap_err();
@@ -1189,7 +1203,8 @@ mod tests {
     { "from": "freq_conv_0.out", "to": "octave_0.input" },
     { "from": "octave_0.out", "to": "sine_osc_0.frequency" },
     { "from": "sine_osc_0.out", "to": "merge_0.in" },
-    { "from": "merge_0.out", "to": "audio_out_0.in" }
+    { "from": "merge_0.out", "to": "audio_out_0.left" },
+    { "from": "merge_0.out", "to": "audio_out_0.right" }
   ]
 }
 "#;
@@ -1302,7 +1317,7 @@ mod tests {
 
   #[test]
   fn rejects_a_default_for_a_port_of_another_node_than_a_module_or_operator() {
-    for key in ["freq_conv_0.midi_events", "audio_out_0.in", "merge_0.in", "poly_0.midi_events"] {
+    for key in ["freq_conv_0.midi_events", "audio_out_0.left", "merge_0.in", "poly_0.midi_events"] {
       let json = with_defaults(SINE_PATCH, &format!("\"{key}\": 1"));
 
       assert!(error_of(&json).contains("cannot have defaults"), "{key}: {}", error_of(&json));
@@ -1578,7 +1593,8 @@ mod tests {
   "edges": [
     {{ "from": "knob_0.value", "to": "convert_0.input" }},
     {{ "from": "convert_0.out", "to": "voice_0.color" }},
-    {{ "from": "voice_0.out", "to": "audio_out_0.in" }}
+    {{ "from": "voice_0.out", "to": "audio_out_0.left" }},
+    {{ "from": "voice_0.out", "to": "audio_out_0.right" }}
   ]
 }}
 "#
@@ -1610,7 +1626,8 @@ mod tests {
     { "id": "audio_out_0", "kind": "interface", "interface": "audio_out" }
   ],
   "edges": [
-    { "from": "voice_0.out", "to": "audio_out_0.in" }
+    { "from": "voice_0.out", "to": "audio_out_0.left" },
+    { "from": "voice_0.out", "to": "audio_out_0.right" }
   ]
 }
 "#;
@@ -1640,7 +1657,8 @@ mod tests {
   ],
   "edges": [
     { "from": "knob_0.value", "to": "voice_0.color" },
-    { "from": "voice_0.out", "to": "audio_out_0.in" }
+    { "from": "voice_0.out", "to": "audio_out_0.left" },
+    { "from": "voice_0.out", "to": "audio_out_0.right" }
   ]
 }
 "#;
@@ -1661,7 +1679,8 @@ mod tests {
   ],
   "edges": [
     { "from": "frames_0.out", "to": "to_mono_0.input" },
-    { "from": "to_mono_0.out", "to": "audio_out_0.in" }
+    { "from": "to_mono_0.out", "to": "audio_out_0.left" },
+    { "from": "to_mono_0.out", "to": "audio_out_0.right" }
   ]
 }
 "#;
@@ -1682,7 +1701,8 @@ mod tests {
     { "id": "audio_out_0", "kind": "interface", "interface": "audio_out" }
   ],
   "edges": [
-    { "from": "frames_0.out", "to": "audio_out_0.in" }
+    { "from": "frames_0.out", "to": "audio_out_0.left" },
+    { "from": "frames_0.out", "to": "audio_out_0.right" }
   ]
 }
 "#;
@@ -1703,7 +1723,8 @@ mod tests {
   "edges": [
     { "from": "midi_in_0.midi_events", "to": "to_notes_0.input" },
     { "from": "to_notes_0.out", "to": "note_voice_0.notes" },
-    { "from": "note_voice_0.out", "to": "audio_out_0.in" }
+    { "from": "note_voice_0.out", "to": "audio_out_0.left" },
+    { "from": "note_voice_0.out", "to": "audio_out_0.right" }
   ]
 }
 "#;
@@ -1728,7 +1749,8 @@ mod tests {
   ],
   "edges": [
     { "from": "midi_in_0.midi_events", "to": "note_voice_0.notes" },
-    { "from": "note_voice_0.out", "to": "audio_out_0.in" }
+    { "from": "note_voice_0.out", "to": "audio_out_0.left" },
+    { "from": "note_voice_0.out", "to": "audio_out_0.right" }
   ]
 }
 "#;
@@ -1759,7 +1781,8 @@ mod tests {
     { "from": "poly_0.out", "to": "midi_color_0.input" },
     { "from": "midi_color_0.out", "to": "voice_0.color" },
     { "from": "voice_0.out", "to": "merge_0.in" },
-    { "from": "merge_0.out", "to": "audio_out_0.in" }
+    { "from": "merge_0.out", "to": "audio_out_0.left" },
+    { "from": "merge_0.out", "to": "audio_out_0.right" }
   ]
 }
 "#;
@@ -1787,7 +1810,8 @@ mod tests {
     { "from": "poly_0.out", "to": "midi_frames_0.input" },
     { "from": "midi_frames_0.out", "to": "merge_0.in" },
     { "from": "merge_0.out", "to": "to_mono_0.input" },
-    { "from": "to_mono_0.out", "to": "audio_out_0.in" }
+    { "from": "to_mono_0.out", "to": "audio_out_0.left" },
+    { "from": "to_mono_0.out", "to": "audio_out_0.right" }
   ]
 }
 "#;
@@ -1820,7 +1844,8 @@ mod tests {
     { "from": "midi_in_0.midi_events", "to": "poly_0.midi_events" },
     { "from": "poly_0.out", "to": "midi_frames_0.input" },
     { "from": "midi_frames_0.out", "to": "merge_0.in" },
-    { "from": "merge_0.out", "to": "audio_out_0.in" }
+    { "from": "merge_0.out", "to": "audio_out_0.left" },
+    { "from": "merge_0.out", "to": "audio_out_0.right" }
   ]
 }
 "#;
@@ -1849,7 +1874,8 @@ mod tests {
     { "from": "midi_in_0.midi_events", "to": "poly_0.midi_events" },
     { "from": "poly_0.out", "to": "midi_color_0.input" },
     { "from": "midi_color_0.out", "to": "merge_0.in" },
-    { "from": "merge_0.out", "to": "audio_out_0.in" }
+    { "from": "merge_0.out", "to": "audio_out_0.left" },
+    { "from": "merge_0.out", "to": "audio_out_0.right" }
   ]
 }
 "#;
@@ -1882,7 +1908,8 @@ mod tests {
     { "from": "knob_0.value", "to": "convert_0.input" },
     { "from": "convert_0.out", "to": "voice_0.color" },
     { "from": "voice_0.out", "to": "merge_0.in" },
-    { "from": "merge_0.out", "to": "audio_out_0.in" }
+    { "from": "merge_0.out", "to": "audio_out_0.left" },
+    { "from": "merge_0.out", "to": "audio_out_0.right" }
   ]
 }
 "#;
@@ -1937,7 +1964,8 @@ mod tests {
     { "from": "knob_0.value", "to": "spread_0.width" },
     { "from": "spread_0.tone", "to": "merge_inner_0.in" },
     { "from": "merge_inner_0.out", "to": "merge_0.in" },
-    { "from": "merge_0.out", "to": "audio_out_0.in" }
+    { "from": "merge_0.out", "to": "audio_out_0.left" },
+    { "from": "merge_0.out", "to": "audio_out_0.right" }
   ]
 }
 "#;
@@ -1979,7 +2007,8 @@ mod tests {
   ],
   "edges": [
     { "from": "midi_in_0.midi_events", "to": "midi_out_0.midi_events" },
-    { "from": "audio_in_0.left", "to": "audio_out_0.in" }
+    { "from": "audio_in_0.left", "to": "audio_out_0.left" },
+    { "from": "audio_in_0.left", "to": "audio_out_0.right" }
   ]
 }"#;
 
@@ -2107,7 +2136,8 @@ mod tests {
   "edges": [
     { "from": "knob_0.value", "to": "spread_0.width" },
     { "from": "voice_0.out", "to": "merge_0.in" },
-    { "from": "merge_0.out", "to": "audio_out_0.in" }
+    { "from": "merge_0.out", "to": "audio_out_0.left" },
+    { "from": "merge_0.out", "to": "audio_out_0.right" }
   ]
 }
 "#;

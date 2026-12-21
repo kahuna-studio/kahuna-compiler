@@ -19,7 +19,7 @@ pub(crate) enum Step {
     /// `left` is the wire of the left channel, the one of the right channel follows it.
     AudioIn { instance: usize, left: usize },
     /// The input is a signal outside of all regions.
-    AudioOut { instance: usize, input: usize },
+    AudioOut { instance: usize, left: usize, right: usize },
     Unit(UnitStep),
     Merge(MergeStep),
 }
@@ -83,10 +83,11 @@ impl Step {
                 let right_samples = &mut rights[0].signal_mut::<f32>().lane_mut(0)[..frames];
                 node.process(left_samples, right_samples);
             }
-            Step::AudioOut { instance, input } => {
+            Step::AudioOut { instance, left, right } => {
                 let Instance::AudioOut(node) = &mut instances[*instance] else { unreachable!("the slot holds an audio output") };
-                let samples = &wires[*input].signal::<f32>().lane(0)[..frames];
-                node.process(samples, samples);
+                let left_samples = &wires[*left].signal::<f32>().lane(0)[..frames];
+                let right_samples = &wires[*right].signal::<f32>().lane(0)[..frames];
+                node.process(left_samples, right_samples);
             }
             Step::Unit(step) => step.run(wires, instances, frames),
             Step::Merge(step) => step.run(wires, frames),

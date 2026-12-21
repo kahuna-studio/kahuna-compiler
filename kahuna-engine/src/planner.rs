@@ -138,13 +138,20 @@ impl<'a> Planner<'a> {
     }
 
     fn add_audio_out(&mut self, node: &'a AnalyzedNode) -> Result<()> {
-        let source = only_source(node)?;
-        let input = self.output_wire(source)?;
-        self.ensure_type(input, ValueType::of::<f32>(), Some(StreamKind::Signal), "in")?;
+        let [left, right] = node.inputs.as_slice() else { bail!("node '{}' does not have two input ports", node.id) };
+        let left = self.channel_wire(node, left, "left")?;
+        let right = self.channel_wire(node, right, "right")?;
         let factory = self.factory;
         let instance = self.add_io_instance(node, Role::AudioOut, || Instance::AudioOut(factory.create_audio_out()));
-        self.steps.push(Step::AudioOut { instance, input });
+        self.steps.push(Step::AudioOut { instance, left, right });
         Ok(())
+    }
+
+    fn channel_wire(&mut self, node: &AnalyzedNode, input: &ResolvedInput, port: &str) -> Result<usize> {
+        let connection = input.connections.first().ok_or_else(|| eyre!("node '{}' has no connected input '{port}'", node.id))?;
+        let wire = self.output_wire(&connection.source)?;
+        self.ensure_type(wire, ValueType::of::<f32>(), Some(StreamKind::Signal), port)?;
+        Ok(wire)
     }
 
     fn add_merge(&mut self, node: &'a AnalyzedNode, mode: MergeMode) -> Result<()> {
