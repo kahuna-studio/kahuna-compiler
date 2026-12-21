@@ -6,7 +6,7 @@ kahuna-compiler live <instrument_dir> --watch
 ```
 
 `live` generates a host for the instrument in `<instrument_dir>/.kahuna/live/`, builds it with cargo and runs it on
-the default audio output and MIDI input. The host contains every unit of the instrument's libraries and runs the patch
+the default audio output and MIDI input, and on the default audio input and MIDI output once the patch uses them. The host contains every unit of the instrument's libraries and runs the patch
 with the engine (`kahuna-engine`), so a changed patch needs no new build. The first build compiles all dependencies and
 takes a few minutes, later starts take seconds.
 

@@ -1,9 +1,11 @@
-use crate::io_nodes::AudioBuffer;
+use crate::io_nodes::{AudioBuffer, AudioIn, CapturedFrames};
 use crate::RuntimeError;
-use cpal::traits::{DeviceTrait, HostTrait};
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{BufferSize, SampleFormat, SupportedBufferSize};
 use kahuna_core::patch::KahunaPatch;
+use std::collections::VecDeque;
 use std::ops::Range;
+use std::sync::{Arc, Mutex};
 
 /// The output device and the stream settings the instrument runs with.
 pub(crate) struct OutputSettings {
@@ -16,6 +18,47 @@ pub(crate) struct OutputSettings {
 pub fn list_outputs() -> Result<Vec<String>, RuntimeError> {
   let devices = output_devices()?;
   Ok(devices.into_iter().map(|(name, _)| name).collect())
+}
+
+/// The names of the audio input devices that are available now.
+pub fn list_inputs() -> Result<Vec<String>, RuntimeError> {
+  let devices = input_devices()?;
+  Ok(devices.into_iter().map(|(name, _)| name).collect())
+}
+
+/// Starts capturing from the requested input device, or the system default, at the sample rate of the
+/// output. The returned node holds the stream and stops it when it is dropped.
+pub(crate) fn open_input(requested: Option<&str>, sample_rate: u32, max_buffer_size: usize) -> Result<AudioIn, RuntimeError> {
+  let (device_name, device) = find_input_device(requested)?;
+  let supported = input_config(&device, &device_name, sample_rate)?;
+  let buffer_size = choose_buffer_size(supported.buffer_size(), max_buffer_size as cpal::FrameCount);
+  let mut stream_config: cpal::StreamConfig = supported.into();
+  stream_config.buffer_size = buffer_size;
+
+  // Room for two blocks: more would only add latency.
+  let limit = max_buffer_size * 2;
+  let captured: CapturedFrames = Arc::new(Mutex::new(VecDeque::with_capacity(limit)));
+  let channels = stream_config.channels as usize;
+  let writer = Arc::clone(&captured);
+  let stream = device
+    .build_input_stream(
+      stream_config,
+      move |samples: &[f32], _: &cpal::InputCallbackInfo| capture(&mut writer.lock().unwrap(), samples, channels, limit),
+      |error| eprintln!("[Audio] Input error: {error}"),
+      None,
+    )
+    .map_err(|error| RuntimeError::Audio(format!("Cannot open the audio input stream on '{device_name}': {error}")))?;
+  stream
+    .play()
+    .map_err(|error| RuntimeError::Audio(format!("Cannot start the audio input stream on '{device_name}': {error}")))?;
+  eprintln!("[Audio] Input device: {device_name}");
+  Ok(AudioIn::new(captured, Some(stream)))
+}
+
+/// The name of the system's default audio input device, if there is one.
+pub(crate) fn default_input_name() -> Option<String> {
+  let device = cpal::default_host().default_input_device()?;
+  device_name(&device).ok()
 }
 
 /// The name of the system's default audio output device, if there is one.
@@ -75,6 +118,20 @@ pub(crate) fn render<P: KahunaPatch>(
   }
 }
 
+/// Appends interleaved input as stereo frames and forgets the oldest ones beyond `limit`. A mono
+/// device feeds both channels, of more than two channels the first two are taken.
+pub(crate) fn capture(captured: &mut VecDeque<[f32; 2]>, samples: &[f32], channels: usize, limit: usize) {
+  if channels == 0 {
+    return;
+  }
+  for frame in samples.chunks_exact(channels) {
+    if captured.len() >= limit {
+      captured.pop_front();
+    }
+    captured.push_back([frame[0], frame[1.min(channels - 1)]]);
+  }
+}
+
 /// The frame ranges of consecutive chunks that are at most `max_chunk` frames long.
 pub(crate) fn chunk_ranges(frames: usize, max_chunk: usize) -> impl Iterator<Item = Range<usize>> {
   let max_chunk = max_chunk.max(1);
@@ -126,6 +183,44 @@ fn find_output_device(requested: Option<&str>) -> Result<(String, cpal::Device),
     Some(index) => Ok(devices.swap_remove(index)),
     None => Err(RuntimeError::AudioDeviceNotFound { name: wanted.to_string(), available: names }),
   }
+}
+
+fn find_input_device(requested: Option<&str>) -> Result<(String, cpal::Device), RuntimeError> {
+  let Some(wanted) = requested else {
+    let device = cpal::default_host()
+      .default_input_device()
+      .ok_or_else(|| RuntimeError::Audio("No audio input device found".to_string()))?;
+    return Ok((device_name(&device)?, device));
+  };
+  let mut devices = input_devices()?;
+  let names: Vec<String> = devices.iter().map(|(name, _)| name.clone()).collect();
+  match find_by_name(&names, wanted) {
+    Some(index) => Ok(devices.swap_remove(index)),
+    None => Err(RuntimeError::AudioInputNotFound { name: wanted.to_string(), available: names }),
+  }
+}
+
+/// The device's default format if it has f32 samples at `sample_rate`, otherwise any format that does.
+fn input_config(device: &cpal::Device, device_name: &str, sample_rate: u32) -> Result<cpal::SupportedStreamConfig, RuntimeError> {
+  let fits = |config: &cpal::SupportedStreamConfig| config.sample_format() == SampleFormat::F32 && config.sample_rate() == sample_rate;
+  if let Some(config) = device.default_input_config().ok().filter(fits) {
+    return Ok(config);
+  }
+  device
+    .supported_input_configs()
+    .map_err(|error| RuntimeError::Audio(format!("Cannot read the audio input configurations of '{device_name}': {error}")))?
+    .filter(|range| range.sample_format() == SampleFormat::F32)
+    .find_map(|range| range.try_with_sample_rate(sample_rate))
+    .ok_or_else(|| {
+      RuntimeError::Audio(format!("The audio input device '{device_name}' has no f32 format at {sample_rate} Hz, the rate of the output"))
+    })
+}
+
+fn input_devices() -> Result<Vec<(String, cpal::Device)>, RuntimeError> {
+  let devices = cpal::default_host()
+    .input_devices()
+    .map_err(|error| RuntimeError::Audio(format!("Cannot list the audio input devices: {error}")))?;
+  devices.map(|device| Ok((device_name(&device)?, device))).collect()
 }
 
 fn output_devices() -> Result<Vec<(String, cpal::Device)>, RuntimeError> {
@@ -251,6 +346,24 @@ mod tests {
     write_interleaved(&[0.1], &[], 2, &mut output);
 
     assert_eq!(output, [0.1, 0.0, 0.0, 0.0]);
+  }
+
+  #[test]
+  fn captured_input_keeps_the_newest_frames() {
+    let mut captured = VecDeque::new();
+
+    capture(&mut captured, &[0.1, 0.2, 0.3, 0.4, 0.5, 0.6], 2, 2);
+
+    assert_eq!(captured, [[0.3, 0.4], [0.5, 0.6]]);
+  }
+
+  #[test]
+  fn a_mono_input_feeds_both_channels() {
+    let mut captured = VecDeque::new();
+
+    capture(&mut captured, &[0.1, 0.2], 1, 8);
+
+    assert_eq!(captured, [[0.1, 0.1], [0.2, 0.2]]);
   }
 
   #[test]

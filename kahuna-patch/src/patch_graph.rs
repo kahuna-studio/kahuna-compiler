@@ -48,7 +48,8 @@ pub enum DefaultValue {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Node {
-    /// The way into or out of the instrument. `interface` is `midi_in` or `audio_out`.
+    /// The way into or out of the instrument. `interface` is `midi_in`, `midi_out`,
+    /// `audio_in` or `audio_out`.
     Interface { id: String, interface: String },
     /// A frame around `nodes` that runs them once per lane, e.g. once per voice. `region` names the
     /// kind of region, which decides how the lanes come to be; `lanes` is how many there are.

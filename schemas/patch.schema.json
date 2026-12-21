@@ -36,7 +36,7 @@
     "Node": {
       "oneOf": [
         {
-          "description": "The way into or out of the instrument. `interface` is `midi_in` or `audio_out`.",
+          "description": "The way into or out of the instrument. `interface` is `midi_in`, `midi_out`,\n`audio_in` or `audio_out`.",
           "properties": {
             "id": {
               "type": "string"

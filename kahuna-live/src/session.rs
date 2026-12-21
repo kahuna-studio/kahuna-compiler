@@ -38,42 +38,84 @@ impl<F: IoNodeFactory> Session<F> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
+
     use kahuna_core::dynamic::UnitRegistry;
     use kahuna_core::io_nodes::{AudioInputNode, AudioOutputNode, MidiInputNode, MidiOutputNode};
-    use kahuna_core::ModuleEnv;
+    use kahuna_core::patch::KahunaPatch;
+    use kahuna_core::{MidiEvent, ModuleEnv};
     use kahuna_engine::Engine;
     use kahuna_patch::analysis::AnalyzedPatch;
 
     use super::*;
 
-    struct NoDevices;
+    /// What the outputs of an engine received.
+    #[derive(Default)]
+    struct Received {
+        audio: Vec<f32>,
+        midi: usize,
+        midi_released: bool,
+    }
+
+    #[derive(Clone, Default)]
+    struct NoDevices(Arc<Mutex<Received>>);
 
     impl IoNodeFactory for NoDevices {
         fn create_midi_in(&self) -> Box<dyn MidiInputNode> {
             Box::new(Silent)
         }
         fn create_midi_out(&self) -> Box<dyn MidiOutputNode> {
-            unimplemented!()
+            Box::new(self.clone())
         }
         fn create_audio_in(&self) -> Box<dyn AudioInputNode> {
-            unimplemented!()
+            Box::new(Silent)
         }
         fn create_audio_out(&self) -> Box<dyn AudioOutputNode> {
-            unimplemented!()
+            Box::new(self.clone())
+        }
+    }
+
+    impl AudioOutputNode for NoDevices {
+        fn process(&mut self, left: &[f32], _: &[f32]) {
+            self.0.lock().unwrap().audio = left.to_vec();
+        }
+    }
+
+    impl MidiOutputNode for NoDevices {
+        fn process(&mut self, events: &[MidiEvent]) {
+            self.0.lock().unwrap().midi += events.len();
+        }
+        fn release(&mut self) {
+            self.0.lock().unwrap().midi_released = true;
         }
     }
 
     struct Silent;
 
+    /// A MIDI input with one note per block, and an audio input with a constant on each channel.
     impl MidiInputNode for Silent {
-        fn process(&mut self, _: &mut Vec<kahuna_core::MidiEvent>) {}
+        fn process(&mut self, out: &mut Vec<MidiEvent>) {
+            out.clear();
+            out.push(MidiEvent::NoteOn { note: 60, velocity: 100 });
+        }
+    }
+
+    impl AudioInputNode for Silent {
+        fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
+            left.fill(0.25);
+            right.fill(0.75);
+        }
     }
 
     /// A session without units, and its engine, which has to exist for changes to be accepted.
     fn session() -> (Engine, Session<NoDevices>) {
+        session_on(NoDevices::default())
+    }
+
+    fn session_on(devices: NoDevices) -> (Engine, Session<NoDevices>) {
         let env = ModuleEnv { sample_rate: 48_000, max_buffer_size: 64 };
         let empty = AnalyzedPatch { nodes: Vec::new() };
-        let (engine, editor) = Engine::editable(&empty, UnitRegistry::new([]), env, NoDevices).unwrap();
+        let (engine, editor) = Engine::editable(&empty, UnitRegistry::new([]), env, devices.clone()).unwrap();
         (engine, Session::new(StaticCatalog::new([]), editor))
     }
 
@@ -82,6 +124,35 @@ mod tests {
         let (_engine, mut session) = session();
 
         session.apply_text(r#"{"nodes":[{"id":"midi_in_0","kind":"interface","interface":"midi_in"}]}"#).unwrap();
+    }
+
+    #[test]
+    fn audio_input_and_midi_output_are_wired_and_a_removed_midi_output_is_released() {
+        let devices = NoDevices::default();
+        let (mut engine, mut session) = session_on(devices.clone());
+
+        session
+            .apply_text(
+                r#"{"nodes":[
+                    {"id":"midi_in_0","kind":"interface","interface":"midi_in"},
+                    {"id":"midi_out_0","kind":"interface","interface":"midi_out"},
+                    {"id":"audio_in_0","kind":"interface","interface":"audio_in"},
+                    {"id":"audio_out_0","kind":"interface","interface":"audio_out"}
+                ],"edges":[
+                    {"from":"midi_in_0.midi_events","to":"midi_out_0.midi_events"},
+                    {"from":"audio_in_0.right","to":"audio_out_0.in"}
+                ]}"#,
+            )
+            .unwrap();
+        engine.process(4);
+
+        assert_eq!(devices.0.lock().unwrap().audio, [0.75; 4]);
+        assert_eq!(devices.0.lock().unwrap().midi, 1);
+
+        session.apply_text(r#"{"nodes":[]}"#).unwrap();
+        engine.process(4);
+
+        assert!(devices.0.lock().unwrap().midi_released);
     }
 
     #[test]

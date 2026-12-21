@@ -100,7 +100,7 @@ kahuna-compiler build my-synth/
 3. It locates every library (`kahuna-std` for now) via `cargo metadata`, and reads their manifests.
 4. It validates the patch against the collected manifests and generates `patch.rs`.
 5. It writes a crate named after the handle of the instrument to `.kahuna/rust/`: `Cargo.toml`, `src/lib.rs` (the patch as
-   a module), `src/patch.rs` and `src/main.rs` (a standalone executable with MIDI input and audio output).
+   a module), `src/patch.rs` and `src/main.rs` (a standalone executable on the audio and MIDI devices its patch uses).
 6. It runs `cargo build --release` on the crate. Cargo's output is shown while it runs, and the executable is
    taken from cargo's `compiler-artifact` message.
 7. It copies the executable to `.kahuna/bin/{handle}`. A failed build leaves the executable of an earlier build in
@@ -369,27 +369,30 @@ it over before its next block and sends the replaced one back.
   does not process, further updates fail. Only if the editor is dropped with changes still waiting does the engine
   free the schedules it replaces.
 - **An error changes nothing.** If the schedule cannot be built, the engine goes on with the one it has.
-- A removed audio output gets one empty block, so its device does not go on playing the last one.
+- A removed audio output gets one empty block, so its device does not go on playing the last one. A removed MIDI
+  output ends the notes that still sound.
 
 There is no ramp between the old and the new schedule, so a change of what reaches the audio output can click.
 
 ## Runtime
 
-`kahuna-runtime` runs a compiled `Patch` on the audio output and MIDI input of the system. It has two layers, so
+`kahuna-runtime` runs a compiled `Patch` on the audio and MIDI devices of the system. It has two layers, so
 that a host other than the generated `main.rs` can use it later:
 
 - `start(config, max_buffer_size, build_patch)` opens the devices, builds the patch with the device's sample
   rate and starts playing. It returns a `RunningInstrument`; dropping it stops audio and MIDI. `build_patch` gets
   the factory of the IO nodes, which the live host clones to create nodes for later changes. `RuntimeConfig`
-  selects the audio output and the MIDI input by exact device name, `None` is the system default.
-  `list_audio_outputs()` and `list_midi_inputs()` return the names to choose from.
+  selects the audio output, audio input, MIDI input and MIDI output by exact device name, `None` is the system
+  default (for MIDI the first port). `list_audio_outputs()`, `list_audio_inputs()`, `list_midi_inputs()` and
+  `list_midi_outputs()` return the names to choose from.
 - `run_standalone(max_buffer_size, build_patch)` is what the generated `main.rs` calls. On a terminal it lists the
   audio outputs and MIDI inputs and asks for a number for each (Enter takes the default: the system's default audio
   output and the first MIDI port; a list with fewer than two entries is not asked). Without a terminal it uses the
   default devices. It then calls `start` and waits for the keys: on a terminal Space calls
   `RunningInstrument::play_demo()` (an arpeggio and a chord, sent through the MIDI queue like a keyboard) and
   Enter, Esc, `q` or Ctrl-C quit; without a terminal, or if the terminal cannot be switched to raw mode, one line on
-  stdin (or a closed stdin) quits.
+  stdin (or a closed stdin) quits. An audio input and a MIDI output are asked for only if the patch has `audio_in`
+  or `midi_out`, when the patch is built.
 
 `run_until_quit(instrument, poll)` is the waiting part of `run_standalone` for another host: it reacts to the same
 keys and calls `poll` about ten times a second, which `live --watch` uses to look at `patch.json`.
@@ -408,7 +411,21 @@ described on stderr (`[Audio] Device`, `Sample rate`, `Channels`, `Buffer size`,
 running, only audio stream errors are printed. MIDI note on, note on with velocity 0 (as note off) and note off are
 understood, on any channel.
 
-Known limitation: the audio callback and the patch's I/O nodes share the output buffer through a mutex.
+The audio input is opened when the first `audio_in` node is created, so an instrument without one never touches a
+microphone. It runs at the sample rate of the output and needs an f32 format at that rate. A mono device feeds both
+channels, of more than two channels the first two are taken. The patch gets silence until a whole block has arrived;
+at most two blocks are held, older frames are dropped. The two devices have their own clocks, which is not
+compensated: they can drift apart into an occasional gap or dropped block. Use headphones, or a microphone next to
+the speakers feeds back.
+
+`midi_out` sends note on and note off on the first channel, without timing inside a block. Notes that still sound
+when the node goes away are ended. A MIDI port that leads back to the instrument's own input (`midi_in` wired to
+`midi_out` on a loopback port such as ALSA's `Midi Through`) repeats every note forever.
+
+A missing audio input or MIDI output is reported on stderr and the node does nothing; a device asked for by name in
+`RuntimeConfig` that does not exist is an error.
+
+Known limitation: the audio callback and the patch's I/O nodes share the output and input buffers through a mutex.
 
 ## Crates reference
 

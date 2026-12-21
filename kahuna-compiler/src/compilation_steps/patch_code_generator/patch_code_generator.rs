@@ -195,6 +195,14 @@ fn instance_code(node: &AnalyzedNode) -> Result<Option<InstanceCode>> {
       quote!(Box<dyn MidiInputNode>),
       quote!(factory.create_midi_in()),
     )),
+    Behavior::MidiOut => Some((
+      quote!(Box<dyn kahuna_core::io_nodes::MidiOutputNode>),
+      quote!(factory.create_midi_out()),
+    )),
+    Behavior::AudioIn => Some((
+      quote!(Box<dyn kahuna_core::io_nodes::AudioInputNode>),
+      quote!(factory.create_audio_in()),
+    )),
     Behavior::AudioOut => Some((
       quote!(Box<dyn AudioOutputNode>),
       quote!(factory.create_audio_out()),
@@ -313,6 +321,14 @@ fn emit_node_call(node: &AnalyzedNode) -> Result<TokenStream> {
       Ok(quote!(#instance.process(#events);))
     }
     Behavior::Region { .. } => emit_region_call(node),
+    Behavior::MidiOut => {
+      let events = read_expression(&only_connection(node)?.source, &node.run_domain);
+      Ok(quote!(#instance.process(#events);))
+    }
+    Behavior::AudioIn => {
+      let channels = node.outputs.iter().map(write_expression);
+      Ok(quote!(#instance.process(#(#channels),*);))
+    }
     Behavior::AudioOut => {
       let samples = read_expression(&only_connection(node)?.source, &node.run_domain);
       Ok(quote!(#instance.process(#samples, #samples);))
@@ -1950,6 +1966,29 @@ mod tests {
 "#;
 
     assert!(region_error(json).contains("merge node 'merge_0' is outside of any region"));
+  }
+
+  #[test]
+  fn audio_in_writes_both_channels_and_midi_out_reads_the_events() {
+    let json = r#"{
+  "nodes": [
+    { "id": "midi_in_0", "kind": "interface", "interface": "midi_in" },
+    { "id": "midi_out_0", "kind": "interface", "interface": "midi_out" },
+    { "id": "audio_in_0", "kind": "interface", "interface": "audio_in" },
+    { "id": "audio_out_0", "kind": "interface", "interface": "audio_out" }
+  ],
+  "edges": [
+    { "from": "midi_in_0.midi_events", "to": "midi_out_0.midi_events" },
+    { "from": "audio_in_0.left", "to": "audio_out_0.in" }
+  ]
+}"#;
+
+    let source = generate(json).unwrap();
+
+    assert!(source.contains("factory.create_audio_in()"), "{source}");
+    assert!(source.contains("factory.create_midi_out()"), "{source}");
+    assert!(source.contains("&mut self.state.audio_in_0__right[..frames]"), "{source}");
+    assert!(source.contains("self.midi_out_0.process(&self.state.midi_in_0__midi_events)"), "{source}");
   }
 
   #[test]

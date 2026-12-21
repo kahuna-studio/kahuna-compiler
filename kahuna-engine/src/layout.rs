@@ -18,6 +18,8 @@ pub(crate) struct NodeKey {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum Role {
     MidiIn,
+    MidiOut,
+    AudioIn,
     AudioOut,
     /// A module, converter or region, with the unit as the patch refers to it.
     Unit(String),

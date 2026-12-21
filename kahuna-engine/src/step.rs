@@ -14,6 +14,10 @@ use crate::schedule::Instance;
 /// One node of the patch, in one block.
 pub(crate) enum Step {
     MidiIn { instance: usize, output: usize },
+    /// The input is an event stream outside of all regions.
+    MidiOut { instance: usize, input: usize },
+    /// `left` is the wire of the left channel, the one of the right channel follows it.
+    AudioIn { instance: usize, left: usize },
     /// The input is a signal outside of all regions.
     AudioOut { instance: usize, input: usize },
     Unit(UnitStep),
@@ -67,6 +71,17 @@ impl Step {
             Step::MidiIn { instance, output } => {
                 let Instance::MidiIn(node) = &mut instances[*instance] else { unreachable!("the slot holds a MIDI input") };
                 node.process(&mut wires[*output].events_mut::<MidiEvent>()[0]);
+            }
+            Step::MidiOut { instance, input } => {
+                let Instance::MidiOut(node) = &mut instances[*instance] else { unreachable!("the slot holds a MIDI output") };
+                node.process(&wires[*input].events::<MidiEvent>()[0]);
+            }
+            Step::AudioIn { instance, left } => {
+                let Instance::AudioIn(node) = &mut instances[*instance] else { unreachable!("the slot holds an audio input") };
+                let (lefts, rights) = wires.split_at_mut(*left + 1);
+                let left_samples = &mut lefts[*left].signal_mut::<f32>().lane_mut(0)[..frames];
+                let right_samples = &mut rights[0].signal_mut::<f32>().lane_mut(0)[..frames];
+                node.process(left_samples, right_samples);
             }
             Step::AudioOut { instance, input } => {
                 let Instance::AudioOut(node) = &mut instances[*instance] else { unreachable!("the slot holds an audio output") };

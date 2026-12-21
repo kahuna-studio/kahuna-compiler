@@ -8,6 +8,8 @@ pub enum RuntimeError {
   UnsupportedSampleFormat { format: String },
   Audio(String),
   MidiPortNotFound { name: String, available: Vec<String> },
+  AudioInputNotFound { name: String, available: Vec<String> },
+  MidiOutputNotFound { name: String, available: Vec<String> },
   Midi(String),
 }
 
@@ -24,6 +26,12 @@ impl fmt::Display for RuntimeError {
       Self::Audio(message) | Self::Midi(message) => write!(formatter, "{message}"),
       Self::MidiPortNotFound { name, available } => {
         write!(formatter, "MIDI input port '{name}' not found. Available: {}", listed(available))
+      }
+      Self::AudioInputNotFound { name, available } => {
+        write!(formatter, "Audio input device '{name}' not found. Available: {}", listed(available))
+      }
+      Self::MidiOutputNotFound { name, available } => {
+        write!(formatter, "MIDI output port '{name}' not found. Available: {}", listed(available))
       }
     }
   }

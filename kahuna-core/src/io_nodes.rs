@@ -21,4 +21,8 @@ pub trait MidiInputNode: Send {
 
 pub trait MidiOutputNode: Send {
   fn process(&mut self, events: &[MidiEvent]);
+
+  /// Ends every note that is still sounding. Called on the audio thread when the patch no longer has
+  /// the node, so an implementation does not allocate.
+  fn release(&mut self) {}
 }

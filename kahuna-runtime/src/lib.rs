@@ -1,4 +1,4 @@
-//! Runs a compiled instrument on the audio output and MIDI input of the system.
+//! Runs a compiled instrument on the audio and MIDI devices of the system.
 //!
 //! Two layers: `start` opens the devices and returns a `RunningInstrument` that plays until it is
 //! dropped. `run_standalone` is what the generated `main.rs` of an instrument calls: it asks on the
@@ -15,19 +15,22 @@ mod standalone;
 
 pub use error::RuntimeError;
 
-use crate::io_nodes::{AudioBuffer, AudioBufferData, CpalIoNodeFactory};
+use crate::io_nodes::{AudioBuffer, AudioBufferData, CpalIoNodeFactory, DeviceQuestions};
 use cpal::traits::{DeviceTrait, StreamTrait};
 use kahuna_core::midi::MidiQueue;
 use kahuna_core::patch::KahunaPatch;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
-/// Which devices an instrument runs on. `None` is the system default, a name selects the device
-/// with exactly that name (see `list_audio_outputs` and `list_midi_inputs`).
+/// Which devices an instrument runs on. `None` is the system default (for MIDI the first port), a name
+/// selects the device with exactly that name (see the `list_` functions). The audio input and the MIDI
+/// output are opened only if the patch has the interface for them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RuntimeConfig {
   pub audio_output: Option<String>,
   pub midi_input: Option<String>,
+  pub audio_input: Option<String>,
+  pub midi_output: Option<String>,
 }
 
 /// An instrument that is playing. Audio and MIDI stop when it is dropped.
@@ -56,7 +59,7 @@ where
   F: FnOnce(u32, usize, &CpalIoNodeFactory) -> P,
 {
   let config = standalone::choose_devices()?;
-  let running_instrument = start(&config, max_buffer_size, build_patch)?;
+  let running_instrument = start_with(&config, Some(standalone::device_questions()), max_buffer_size, build_patch)?;
   run_until_quit(&running_instrument, || None);
   drop(running_instrument);
   Ok(())
@@ -78,6 +81,41 @@ where
   P: KahunaPatch + Send + 'static,
   F: FnOnce(u32, usize, &CpalIoNodeFactory) -> P,
 {
+  start_with(config, None, max_buffer_size, build_patch)
+}
+
+/// The names of the audio output devices that are available now.
+pub fn list_audio_outputs() -> Result<Vec<String>, RuntimeError> {
+  audio::list_outputs()
+}
+
+/// The names of the audio input devices that are available now.
+pub fn list_audio_inputs() -> Result<Vec<String>, RuntimeError> {
+  audio::list_inputs()
+}
+
+/// The names of the MIDI input ports that are available now.
+pub fn list_midi_inputs() -> Result<Vec<String>, RuntimeError> {
+  midi::list_inputs()
+}
+
+/// The names of the MIDI output ports that are available now.
+pub fn list_midi_outputs() -> Result<Vec<String>, RuntimeError> {
+  midi::list_outputs()
+}
+
+/// `start`, with `questions` to ask for a device the configuration leaves open once the patch needs it.
+fn start_with<P, F>(
+  config: &RuntimeConfig,
+  questions: Option<DeviceQuestions>,
+  max_buffer_size: usize,
+  build_patch: F,
+) -> Result<RunningInstrument, RuntimeError>
+where
+  P: KahunaPatch + Send + 'static,
+  F: FnOnce(u32, usize, &CpalIoNodeFactory) -> P,
+{
+  ensure_requested_devices_exist(config)?;
   let output = audio::output_settings(config.audio_output.as_deref(), max_buffer_size)?;
   for line in audio::describe(&output, max_buffer_size) {
     eprintln!("{line}");
@@ -86,7 +124,14 @@ where
   let midi_queue = Arc::new(Mutex::new(Vec::new()));
   let midi_connection = midi::start_midi(Arc::clone(&midi_queue), config.midi_input.as_deref())?;
   let audio_buffer: AudioBuffer = Arc::new(Mutex::new(AudioBufferData::default()));
-  let factory = CpalIoNodeFactory { midi_queue: Arc::clone(&midi_queue), audio_buffer: Arc::clone(&audio_buffer) };
+  let factory = CpalIoNodeFactory::new(
+    Arc::clone(&midi_queue),
+    Arc::clone(&audio_buffer),
+    config.clone(),
+    questions,
+    output.stream_config.sample_rate,
+    max_buffer_size,
+  );
   let patch = build_patch(output.stream_config.sample_rate, max_buffer_size, &factory);
 
   let stream = start_stream(&output, patch, audio_buffer, max_buffer_size)?;
@@ -98,14 +143,21 @@ where
   })
 }
 
-/// The names of the audio output devices that are available now.
-pub fn list_audio_outputs() -> Result<Vec<String>, RuntimeError> {
-  audio::list_outputs()
-}
-
-/// The names of the MIDI input ports that are available now.
-pub fn list_midi_inputs() -> Result<Vec<String>, RuntimeError> {
-  midi::list_inputs()
+/// A device that is opened later, with the patch, is checked up front, so that a wrong name is an error.
+fn ensure_requested_devices_exist(config: &RuntimeConfig) -> Result<(), RuntimeError> {
+  if let Some(name) = &config.audio_input {
+    let available = audio::list_inputs()?;
+    if !available.contains(name) {
+      return Err(RuntimeError::AudioInputNotFound { name: name.clone(), available });
+    }
+  }
+  if let Some(name) = &config.midi_output {
+    let available = midi::list_outputs()?;
+    if !available.contains(name) {
+      return Err(RuntimeError::MidiOutputNotFound { name: name.clone(), available });
+    }
+  }
+  Ok(())
 }
 
 fn start_stream<P>(

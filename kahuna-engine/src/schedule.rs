@@ -1,7 +1,7 @@
 //! Everything an engine runs in a block, and how one such schedule replaces another.
 
 use kahuna_core::dynamic::{DynamicUnit, Wire};
-use kahuna_core::io_nodes::{AudioOutputNode, MidiInputNode};
+use kahuna_core::io_nodes::{AudioInputNode, AudioOutputNode, MidiInputNode, MidiOutputNode};
 
 use crate::step::Step;
 
@@ -19,6 +19,8 @@ pub(crate) enum Instance {
     Vacant,
     Unit(Box<dyn DynamicUnit>),
     MidiIn(Box<dyn MidiInputNode>),
+    MidiOut(Box<dyn MidiOutputNode>),
+    AudioIn(Box<dyn AudioInputNode>),
     AudioOut(Box<dyn AudioOutputNode>),
 }
 
@@ -29,8 +31,8 @@ pub(crate) struct Takeover {
     pub instances: Vec<(usize, usize)>,
     /// Output wires of the nodes that stay, as `instances`.
     pub wires: Vec<(usize, usize)>,
-    /// Slots of audio outputs that the new schedule no longer has.
-    pub removed_audio_outputs: Vec<usize>,
+    /// Slots of audio and MIDI outputs that the new schedule no longer has.
+    pub removed_outputs: Vec<usize>,
 }
 
 impl Schedule {
@@ -48,10 +50,13 @@ impl Schedule {
         for &(from, to) in &self.takeover.wires {
             std::mem::swap(&mut replaced.wires[from], &mut self.wires[to]);
         }
-        // A device would go on playing the last block of an output that nothing writes to anymore.
-        for &slot in &self.takeover.removed_audio_outputs {
-            if let Instance::AudioOut(node) = &mut replaced.instances[slot] {
-                node.process(&[], &[]);
+        // A device would go on playing the last block, or the held notes, of an output that nothing
+        // writes to anymore.
+        for &slot in &self.takeover.removed_outputs {
+            match &mut replaced.instances[slot] {
+                Instance::AudioOut(node) => node.process(&[], &[]),
+                Instance::MidiOut(node) => node.release(),
+                _ => {}
             }
         }
     }

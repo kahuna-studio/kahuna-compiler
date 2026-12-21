@@ -100,6 +100,8 @@ impl<'a> Planner<'a> {
     fn add_node(&mut self, node: &'a AnalyzedNode) -> Result<()> {
         match &node.behavior {
             Behavior::MidiIn => self.add_midi_in(node),
+            Behavior::MidiOut => self.add_midi_out(node),
+            Behavior::AudioIn => self.add_audio_in(node),
             Behavior::AudioOut => self.add_audio_out(node),
             Behavior::Merge { mode } => self.add_merge(node, *mode),
             Behavior::Region { .. } | Behavior::Unit { .. } => self.add_unit(node),
@@ -111,6 +113,27 @@ impl<'a> Planner<'a> {
         let factory = self.factory;
         let instance = self.add_io_instance(node, Role::MidiIn, || Instance::MidiIn(factory.create_midi_in()));
         self.steps.push(Step::MidiIn { instance, output });
+        Ok(())
+    }
+
+    fn add_midi_out(&mut self, node: &'a AnalyzedNode) -> Result<()> {
+        let source = only_source(node)?;
+        let input = self.output_wire(source)?;
+        self.ensure_type(input, ValueType::of::<MidiEvent>(), Some(StreamKind::Event), "midi_events")?;
+        let factory = self.factory;
+        let instance = self.add_io_instance(node, Role::MidiOut, || Instance::MidiOut(factory.create_midi_out()));
+        self.steps.push(Step::MidiOut { instance, input });
+        Ok(())
+    }
+
+    /// The wires of the two channels follow each other, which the step relies on.
+    fn add_audio_in(&mut self, node: &'a AnalyzedNode) -> Result<()> {
+        let [left, right] = node.outputs.as_slice() else { bail!("node '{}' does not have two output ports", node.id) };
+        let left = self.add_output(left, WireType::mixed_signal::<f32>());
+        self.add_output(right, WireType::mixed_signal::<f32>());
+        let factory = self.factory;
+        let instance = self.add_io_instance(node, Role::AudioIn, || Instance::AudioIn(factory.create_audio_in()));
+        self.steps.push(Step::AudioIn { instance, left });
         Ok(())
     }
 
@@ -237,12 +260,12 @@ impl<'a> Planner<'a> {
     }
 
     fn finish(mut self) -> (Schedule, Layout) {
-        let removed_audio_outputs = self
+        let removed_outputs = self
             .previous
             .iter()
-            .filter(|(key, _)| key.role == Role::AudioOut && !self.layout.contains_key(key))
+            .filter(|(key, _)| matches!(key.role, Role::AudioOut | Role::MidiOut) && !self.layout.contains_key(key))
             .map(|(_, slots)| slots.instances.start);
-        self.takeover.removed_audio_outputs.extend(removed_audio_outputs);
+        self.takeover.removed_outputs.extend(removed_outputs);
         let schedule = Schedule { wires: self.wires, instances: self.instances, steps: self.steps, takeover: self.takeover };
         (schedule, self.layout)
     }

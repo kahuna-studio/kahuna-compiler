@@ -1,6 +1,7 @@
 //! What the generated `main.rs` of an instrument does on the command line: asks which devices to use
 //! and waits for the keys that play the demo notes or quit.
 
+use crate::io_nodes::DeviceQuestions;
 use crate::{audio, midi, selection, RunningInstrument, RuntimeConfig, RuntimeError};
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use crossterm::terminal;
@@ -17,7 +18,15 @@ pub(crate) fn choose_devices() -> Result<RuntimeConfig, RuntimeError> {
   if !io::stdin().is_terminal() {
     return Ok(RuntimeConfig::default());
   }
-  Ok(RuntimeConfig { audio_output: choose_audio_output()?, midi_input: choose_midi_input() })
+  Ok(RuntimeConfig { audio_output: choose_audio_output()?, midi_input: choose_midi_input(), ..RuntimeConfig::default() })
+}
+
+/// The questions for the devices only some patches need. Without a terminal nothing is asked.
+pub(crate) fn device_questions() -> DeviceQuestions {
+  if !io::stdin().is_terminal() {
+    return DeviceQuestions { audio_input: || None, midi_output: || None };
+  }
+  DeviceQuestions { audio_input: choose_audio_input, midi_output: choose_midi_output }
 }
 
 /// Keeps the instrument playing until the user quits. On a terminal, Space plays the demo notes and
@@ -44,6 +53,18 @@ fn choose_midi_input() -> Option<String> {
   // Without a MIDI system `start` says so and runs silent, so a failing list is an empty one here.
   let names = midi::list_inputs().unwrap_or_default();
   ask("MIDI input", &names, 0)
+}
+
+fn choose_audio_input() -> Option<String> {
+  // Without a list of devices opening the default one says what is wrong.
+  let names = audio::list_inputs().unwrap_or_default();
+  let default = audio::default_input_name().and_then(|name| names.iter().position(|n| *n == name)).unwrap_or(0);
+  ask("Audio input", &names, default)
+}
+
+fn choose_midi_output() -> Option<String> {
+  let names = midi::list_outputs().unwrap_or_default();
+  ask("MIDI output", &names, 0)
 }
 
 /// The name of the chosen entry, or `None` for the default where there is nothing to choose between.

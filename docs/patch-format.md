@@ -41,7 +41,7 @@ Every node has an `id` and a `kind`; the other fields depend on the kind.
 
 | `kind`      | Fields | Meaning |
 |-------------|--------|---------|
-| `interface` | `interface`: `midi_in` or `audio_out` | The way into or out of the instrument. Not allowed inside a region. |
+| `interface` | `interface`: `midi_in`, `midi_out`, `audio_in` or `audio_out` | The way into or out of the instrument. Not allowed inside a region. |
 | `module`    | `unit`: `library/name` | A unit with state that processes signals, like `kahuna-std/adsr`. |
 | `converter` | `unit` | Turns one kind of stream into another, like `kahuna-std/to-freq`. One input, one output. |
 | `operator`  | `unit` | A value operator without state, like `kahuna-std/multiply`. |
@@ -49,6 +49,17 @@ Every node has an `id` and a `kind`; the other fields depend on the kind.
 | `merge`     | `mode`: `average` or `sum` | Combines the lanes of the region it is listed in. The only way out of a region. Only inside a region. |
 
 The `kind` of a node has to match the kind of its unit in the library: a `module` cannot name a converter.
+
+### Interface ports
+
+| `interface` | Ports | Stream |
+|-------------|-------|--------|
+| `midi_in`   | output `midi_events` | events (`MidiEvent`) |
+| `midi_out`  | input `midi_events`, required | events (`MidiEvent`) |
+| `audio_in`  | outputs `left` and `right` | signal (`f32`) |
+| `audio_out` | input `in`, required, played on both channels | signal (`f32`) |
+
+Events of a region reach `midi_out` through a merge with the mode `sum`.
 
 ### Port references
 

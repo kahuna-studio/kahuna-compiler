@@ -50,6 +50,8 @@ pub enum MergeMode {
 #[derive(Debug, Clone)]
 pub enum Behavior {
   MidiIn,
+  MidiOut,
+  AudioIn,
   AudioOut,
   /// A region of the library, e.g. `kahuna-std/poly`: runs once and gives each lane its own values.
   Region { spec: UnitSpec, lanes: usize },
@@ -204,6 +206,8 @@ fn behavior_of(node: &Node, catalog: &dyn UnitCatalog) -> Result<Behavior> {
   match node {
     Node::Interface { interface, .. } => match interface.as_str() {
       "midi_in" => Ok(Behavior::MidiIn),
+      "midi_out" => Ok(Behavior::MidiOut),
+      "audio_in" => Ok(Behavior::AudioIn),
       "audio_out" => Ok(Behavior::AudioOut),
       other => bail!("interface '{other}' is not supported yet"),
     },
@@ -271,6 +275,17 @@ fn port_specs(behavior: &Behavior, sources: &[BufferRef]) -> (Vec<PortSpec>, Vec
     Behavior::MidiIn => (
       vec![],
       vec![PortSpec::required("midi_events", ValueKind::Events, ValueType::midi_event())],
+    ),
+    Behavior::MidiOut => (
+      vec![PortSpec::required("midi_events", ValueKind::Events, ValueType::midi_event())],
+      vec![],
+    ),
+    Behavior::AudioIn => (
+      vec![],
+      vec![
+        PortSpec::required("left", ValueKind::Signal, ValueType::f32()),
+        PortSpec::required("right", ValueKind::Signal, ValueType::f32()),
+      ],
     ),
     Behavior::AudioOut => (vec![PortSpec::required("in", ValueKind::Signal, ValueType::f32())], vec![]),
     Behavior::Region { spec, .. } | Behavior::Unit { spec } => (spec.inputs.clone(), spec.outputs.clone()),

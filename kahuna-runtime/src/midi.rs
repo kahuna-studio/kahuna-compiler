@@ -1,7 +1,8 @@
 use crate::audio::find_by_name;
+use crate::io_nodes::MidiOut;
 use crate::RuntimeError;
 use kahuna_core::midi::{MidiEvent, MidiQueue};
-use midir::{MidiInput, MidiInputConnection};
+use midir::{MidiInput, MidiInputConnection, MidiOutput};
 
 const NO_PORTS_MESSAGE: &str =
     "No MIDI input ports found. The instrument is silent until a MIDI device is connected and the instrument is restarted.";
@@ -10,6 +11,36 @@ const NO_PORTS_MESSAGE: &str =
 pub fn list_inputs() -> Result<Vec<String>, RuntimeError> {
     let midi_in = open_client().map_err(RuntimeError::Midi)?;
     Ok(port_names(&midi_in))
+}
+
+/// The names of the MIDI output ports that are available now.
+pub fn list_outputs() -> Result<Vec<String>, RuntimeError> {
+    let midi_out = open_output_client()?;
+    Ok(output_port_names(&midi_out))
+}
+
+/// Connects to the requested MIDI output port, or to the first one. The returned node holds the
+/// connection.
+pub(crate) fn open_output(requested: Option<&str>) -> Result<MidiOut, RuntimeError> {
+    let midi_out = open_output_client()?;
+    let names = output_port_names(&midi_out);
+    let index = match requested {
+        Some(wanted) => find_by_name(&names, wanted)
+            .ok_or_else(|| RuntimeError::MidiOutputNotFound { name: wanted.to_string(), available: names.clone() })?,
+        None => 0,
+    };
+    let Some(port) = midi_out.ports().into_iter().nth(index) else {
+        return Err(RuntimeError::Midi("No MIDI output ports found".to_string()));
+    };
+    let mut connection = midi_out
+        .connect(&port, "kahuna_midi_out")
+        .map_err(|error| RuntimeError::Midi(format!("Cannot connect to '{}': {error}", names[index])))?;
+    eprintln!("[MIDI] Sending to: {}", names[index]);
+    Ok(MidiOut::new(Box::new(move |message| {
+        if let Err(error) = connection.send(message) {
+            eprintln!("[MIDI] Cannot send: {error}");
+        }
+    })))
 }
 
 /// Connects to the requested MIDI input port, or to the first one. Without a MIDI device the
@@ -66,6 +97,22 @@ pub fn parse_midi_message(message: &[u8]) -> Option<MidiEvent> {
     }
 }
 
+/// The raw message of a note event, on the first channel.
+pub fn midi_message(event: &MidiEvent) -> [u8; 3] {
+    match *event {
+        MidiEvent::NoteOn { note, velocity } => [0x90, note & 0x7F, velocity.min(0x7F)],
+        MidiEvent::NoteOff { note } => [0x80, note & 0x7F, 0],
+    }
+}
+
+fn open_output_client() -> Result<MidiOutput, RuntimeError> {
+    MidiOutput::new("kahuna").map_err(|error| RuntimeError::Midi(format!("Cannot open the MIDI system: {error}")))
+}
+
+fn output_port_names(midi_out: &MidiOutput) -> Vec<String> {
+    midi_out.ports().iter().map(|port| midi_out.port_name(port).unwrap_or_default()).collect()
+}
+
 fn open_client() -> Result<MidiInput, String> {
     MidiInput::new("kahuna").map_err(|error| format!("Cannot open the MIDI system: {error}"))
 }
@@ -108,6 +155,12 @@ mod tests {
     #[test]
     fn note_off_becomes_a_note_off_event() {
         assert!(is_note_off(parse_midi_message(&[0x80, 64, 40]), 64));
+    }
+
+    #[test]
+    fn note_events_are_sent_on_the_first_channel() {
+        assert_eq!(midi_message(&MidiEvent::NoteOn { note: 60, velocity: 100 }), [0x90, 60, 100]);
+        assert_eq!(midi_message(&MidiEvent::NoteOff { note: 60 }), [0x80, 60, 0]);
     }
 
     #[test]
