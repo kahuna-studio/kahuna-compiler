@@ -11,6 +11,7 @@ use crate::compilation_steps::output_files::output_files::{ensure_gitignore, ins
 use crate::compilation_steps::crate_writer::crate_writer::{clean_project, crate_dir, host_package_name, write_crate, write_host_crate};
 use crate::compilation_steps::registry_generator::registry_generator::generate_registry_source;
 use kahuna_patch::instrument::InstrumentMetadata;
+use semver::Version;
 use crate::compilation_steps::library_resolver::library_resolver::{resolve_libraries, ResolvedLibraries};
 use crate::compilation_steps::patch_code_generator::patch_code_generator::generate_patch_source;
 use kahuna_patch::catalog::StaticCatalog;
@@ -115,7 +116,7 @@ pub struct LiveHost {
 /// `{output_dir}/rust/`. It reads `instrument.toml` only: the host reads the patch when it runs, so a
 /// patch with errors can be opened and fixed.
 pub fn build_live_host(instrument_dir: &Path, output_dir: &Path) -> Result<LiveHost> {
-  let metadata = InstrumentMetadata::from_dir(instrument_dir)?;
+  let metadata = read_metadata(instrument_dir)?;
   let crate_dir = crate_dir(output_dir);
   clean_project(&crate_dir)?;
   let resolved = resolve_libraries(&metadata, output_dir)?;
@@ -214,13 +215,23 @@ struct Inputs {
 }
 
 fn read_inputs(instrument_dir: &Path, output_dir: &Path) -> Result<Inputs> {
-  let metadata = InstrumentMetadata::from_dir(instrument_dir)?;
+  let metadata = read_metadata(instrument_dir)?;
   let graph = read_patch_graph(&instrument_dir.join(PATCH_FILE))?;
 
   // inputs are read and parsed: from here on the output directory is ours to change
   clean_project(&crate_dir(output_dir))?;
   let resolved = resolve_libraries(&metadata, output_dir)?;
   Ok(Inputs { metadata, graph, resolved })
+}
+
+/// Reads `instrument.toml` and rejects an instrument that requires another version of Kahuna.
+fn read_metadata(instrument_dir: &Path) -> Result<InstrumentMetadata> {
+  InstrumentMetadata::from_dir_for_toolchain(instrument_dir, &toolchain_version()?)
+}
+
+/// Compiler, runtime and engine are versioned together; the compiler's version stands for all.
+fn toolchain_version() -> Result<Version> {
+  Version::parse(env!("CARGO_PKG_VERSION")).wrap_err("The compiler has no valid version")
 }
 
 fn read_patch_graph(path: &Path) -> Result<PatchGraph> {

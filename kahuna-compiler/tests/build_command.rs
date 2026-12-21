@@ -52,6 +52,22 @@ fn build_of_a_missing_directory_fails_and_names_it() {
 }
 
 #[test]
+fn build_of_an_instrument_for_another_kahuna_fails_and_names_both_versions() {
+    let instrument_dir = copy_golden_synth("other-kahuna");
+    let instrument_file = instrument_dir.join("instrument.toml");
+    let metadata = fs::read_to_string(&instrument_file).unwrap();
+    fs::write(&instrument_file, format!("{metadata}kahuna = \"99.0\"\n")).unwrap();
+
+    let output = compiler(&[Path::new("build"), &instrument_dir]);
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = text(&output.stderr);
+    let expected = format!("requires Kahuna '^99.0', but this is Kahuna {}", env!("CARGO_PKG_VERSION"));
+    assert!(stderr.contains(&expected), "{stderr}");
+    assert!(!instrument_dir.join(".kahuna").exists(), "nothing is generated");
+}
+
+#[test]
 fn build_of_an_instrument_without_patch_json_fails_and_names_the_file() {
     let instrument_dir = copy_golden_synth("no-patch");
     fs::remove_file(instrument_dir.join("patch.json")).unwrap();

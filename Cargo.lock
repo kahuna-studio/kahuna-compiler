@@ -1300,6 +1300,7 @@ dependencies = [
  "proc-macro2",
  "quote",
  "salsa",
+ "semver",
  "serde",
  "serde_json",
  "similar",

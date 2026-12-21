@@ -13,6 +13,7 @@ notify-debouncer-mini = "0.7.0"
 pest = "2.9.0"
 pest_derive = "2.9.0"
 salsa = "0.28.2"
+semver = "1.0"
 similar = "3.2.0"
 indexmap = "2.14.0"
 serde = { version = "1.0.229", features = ["derive"] }

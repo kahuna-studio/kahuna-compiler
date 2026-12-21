@@ -90,6 +90,13 @@ mod tests {
   }
 
   #[test]
+  fn every_example_states_the_toolchain_it_requires() {
+    for example in examples() {
+      assert!(example.metadata.toolchain_requirement.is_some(), "{} has no `kahuna` key", example.metadata.handle);
+    }
+  }
+
+  #[test]
   fn finds_an_example_by_handle() {
     assert_eq!(example("aurora-veil").unwrap().metadata.name, "Aurora Veil");
     assert!(example("missing").is_none());

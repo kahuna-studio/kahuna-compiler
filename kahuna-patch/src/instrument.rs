@@ -1,7 +1,7 @@
 //! The metadata of an instrument: the contents of `instrument.toml`.
 
-use eyre::{Result, WrapErr};
-use semver::Version;
+use eyre::{Result, WrapErr, ensure};
+use semver::{Version, VersionReq};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -23,6 +23,10 @@ pub struct InstrumentMetadata {
   #[serde(rename = "creator")]
   pub creator_handle: String,
   pub version: Version,
+  /// The Kahuna versions that can build this instrument, e.g. `kahuna = "0.1"`. Without it, every
+  /// version tries. Parsing doesn't compare it with anything, see [`InstrumentMetadata::from_dir_for_toolchain`].
+  #[serde(rename = "kahuna", skip_serializing_if = "Option::is_none")]
+  pub toolchain_requirement: Option<VersionReq>,
   /// Unit libraries this instrument uses, written like Cargo dependencies
   /// (`kahuna-std = "0.1"`, `my-units = { path = "../my-units" }`, ...).
   /// `kahuna-std` is available to every instrument and not listed here.
@@ -38,8 +42,17 @@ impl InstrumentMetadata {
   /// Reads `instrument.toml` from an instrument directory.
   pub fn from_dir(instrument_dir: &Path) -> Result<Self> {
     let path = instrument_dir.join(INSTRUMENT_FILE);
-    let contents = std::fs::read_to_string(&path).wrap_err_with(|| format!("Cannot read {}", path.display()))?;
-    contents.parse().wrap_err_with(|| format!("Cannot parse {}", path.display()))
+    parse_file(&path, &read_file(&path)?)
+  }
+
+  /// Like [`InstrumentMetadata::from_dir`], for a compiler of version `toolchain`: fails when the
+  /// instrument requires another one. That is checked first, so an instrument written for a newer
+  /// Kahuna, which may use keys this one doesn't know, is reported as a version mismatch.
+  pub fn from_dir_for_toolchain(instrument_dir: &Path, toolchain: &Version) -> Result<Self> {
+    let path = instrument_dir.join(INSTRUMENT_FILE);
+    let contents = read_file(&path)?;
+    ensure_toolchain_satisfies(&contents, toolchain).wrap_err_with(|| format!("Cannot use {}", path.display()))?;
+    parse_file(&path, &contents)
   }
 }
 
@@ -51,6 +64,34 @@ impl FromStr for InstrumentMetadata {
   }
 }
 
+fn read_file(path: &Path) -> Result<String> {
+  std::fs::read_to_string(path).wrap_err_with(|| format!("Cannot read {}", path.display()))
+}
+
+fn parse_file(path: &Path, contents: &str) -> Result<InstrumentMetadata> {
+  contents.parse().wrap_err_with(|| format!("Cannot parse {}", path.display()))
+}
+
+/// A file whose requirement can't be read passes: parsing it reports what is wrong with it.
+fn ensure_toolchain_satisfies(contents: &str, toolchain: &Version) -> Result<()> {
+  match toml::from_str::<ToolchainKey>(contents) {
+    Ok(ToolchainKey { kahuna: Some(requirement) }) => {
+      ensure!(
+        requirement.matches(toolchain),
+        "the instrument requires Kahuna '{requirement}', but this is Kahuna {toolchain}"
+      );
+      Ok(())
+    }
+    _ => Ok(()),
+  }
+}
+
+/// The part of `instrument.toml` that says whether the rest is meant for this toolchain.
+#[derive(Deserialize)]
+struct ToolchainKey {
+  kahuna: Option<VersionReq>,
+}
+
 /// `instrument.toml` as written, before validation.
 #[derive(Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
@@ -59,6 +100,7 @@ struct InstrumentFile {
   creator: String,
   handle: String,
   version: Version,
+  kahuna: Option<VersionReq>,
   #[serde(default)]
   libraries: BTreeMap<String, toml::Value>,
 }
@@ -78,6 +120,7 @@ impl TryFrom<InstrumentFile> for InstrumentMetadata {
       handle: file.handle,
       creator_handle: file.creator,
       version: file.version,
+      toolchain_requirement: file.kahuna,
       libraries: file.libraries,
     })
   }
@@ -148,6 +191,33 @@ mod tests {
   }
 
   #[test]
+  fn the_toolchain_requirement_is_optional() {
+    assert_eq!(parse(VALID).unwrap().toolchain_requirement, None);
+    let metadata = parse(&format!("{VALID}kahuna = \"0.1\"\n")).unwrap();
+    assert_eq!(metadata.toolchain_requirement, Some(VersionReq::parse("0.1").unwrap()));
+  }
+
+  #[test]
+  fn the_toolchain_requirement_must_be_a_semver_requirement() {
+    let error = parse(&format!("{VALID}kahuna = \"latest\"\n")).unwrap_err();
+    assert!(error.contains("kahuna"), "{error}");
+  }
+
+  #[test]
+  fn a_satisfied_toolchain_requirement_passes() {
+    for fields in [VALID.to_string(), format!("{VALID}kahuna = \"0.1\"\n")] {
+      ensure_toolchain_satisfies(&fields, &Version::new(0, 1, 7)).unwrap();
+    }
+  }
+
+  #[test]
+  fn an_unsatisfied_toolchain_requirement_names_both_versions() {
+    let fields = format!("{VALID}kahuna = \"0.2\"\nkey-of-a-newer-kahuna = true\n");
+    let error = ensure_toolchain_satisfies(&fields, &Version::new(0, 1, 0)).unwrap_err().to_string();
+    assert_eq!(error, "the instrument requires Kahuna '^0.2', but this is Kahuna 0.1.0");
+  }
+
+  #[test]
   fn unknown_keys_are_rejected() {
     let error = parse(&format!("{VALID}author = \"me\"\n")).unwrap_err();
     assert!(error.contains("author"), "{error}");
@@ -161,7 +231,7 @@ mod tests {
 
   #[test]
   fn written_metadata_reads_back() {
-    let metadata = parse(VALID).unwrap();
+    let metadata = parse(&format!("{VALID}kahuna = \"0.1\"\n")).unwrap();
     let written = toml::to_string(&metadata).unwrap();
     assert_eq!(written.parse::<InstrumentMetadata>().unwrap(), metadata);
   }

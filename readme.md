@@ -30,7 +30,7 @@ An instrument is a directory with two files and no code:
 
 ```
 my-synth/
-  instrument.toml     name, creator, handle, version
+  instrument.toml     name, creator, handle, version, kahuna
   patch.json          the patch graph: units, and the cables between them
 ```
 
@@ -41,7 +41,11 @@ name = "My Synth"
 handle = "my-synth"
 creator = "jane-doe"
 version = "0.1.0"
+kahuna = "0.1"
 ```
+
+`kahuna` is optional and names the Kahuna versions that can build the instrument, written like the version of a Cargo
+dependency (`"0.1"` is any 0.1.x). `build` and `live` refuse an instrument that requires another version.
 
 The patch wires together units: modules (oscillators, envelopes, filters), converters (a MIDI event stream into a
 frequency, a gate or the velocity of the last note) and value operators (multiply, mix, scale).
