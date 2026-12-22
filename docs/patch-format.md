@@ -4,6 +4,9 @@
 that have no cable. The IDE writes it, the compiler reads it. This page is the specification; the semantics of
 regions, merges and the value types are explained in [architecture.md](architecture.md).
 
+`patch.json` has no format version of its own: it is in the format of the Kahuna toolchain that the `kahuna` entry of
+the `instrument.toml` next to it names, and it is only read together with that file.
+
 Two things define the format together:
 
 - **The JSON Schema** [`schemas/patch.schema.json`](../schemas/patch.schema.json) (draft 2020-12) describes the
