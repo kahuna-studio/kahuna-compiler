@@ -56,6 +56,8 @@ fn invalid_patches_do_not_fit_the_schema() {
     let invalid = [
         ("no nodes", json!({ "edges": [] })),
         ("a node without id", json!({ "nodes": [{ "kind": "module", "unit": "kahuna-std/sine" }] })),
+        ("an unknown interface", json!({ "nodes": [{ "id": "cv_in_0", "kind": "interface", "interface": "cv_in" }] })),
+        ("an unknown merge mode", json!({ "nodes": [{ "id": "m_0", "kind": "merge", "mode": "max" }] })),
         ("an unknown kind of node", json!({ "nodes": [node(json!({ "kind": "reverb" }))] })),
         ("a module without unit", json!({ "nodes": [{ "id": "a_0", "kind": "module" }] })),
         ("a merge without mode", json!({ "nodes": [{ "id": "m_0", "kind": "merge" }] })),
@@ -77,6 +79,14 @@ fn invalid_patches_do_not_fit_the_schema() {
     for (name, patch) in invalid {
         assert!(!validator.is_valid(&patch), "the schema accepts {name}: {patch}");
     }
+}
+
+#[test]
+fn the_schema_lists_the_interfaces_and_merge_modes() {
+    let schema = patch_schema();
+
+    assert_eq!(schema["$defs"]["InterfaceKind"]["enum"], json!(["midi_in", "midi_out", "audio_in", "audio_out"]));
+    assert_eq!(schema["$defs"]["MergeMode"]["enum"], json!(["average", "sum"]));
 }
 
 fn validator() -> Validator {

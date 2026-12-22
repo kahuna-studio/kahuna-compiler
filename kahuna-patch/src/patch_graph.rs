@@ -48,9 +48,8 @@ pub enum DefaultValue {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Node {
-    /// The way into or out of the instrument. `interface` is `midi_in`, `midi_out`,
-    /// `audio_in` or `audio_out`.
-    Interface { id: String, interface: String },
+    /// The way into or out of the instrument; `interface` says which one.
+    Interface { id: String, interface: InterfaceKind },
     /// A frame around `nodes` that runs them once per lane, e.g. once per voice. `region` names the
     /// kind of region, which decides how the lanes come to be; `lanes` is how many there are.
     /// Whatever comes into the region from outside reaches every lane, and what leaves it
@@ -70,8 +69,8 @@ pub enum Node {
     Converter { id: String, unit: String },
     /// A value operator without state, like `kahuna-std/multiply`.
     Operator { id: String, unit: String },
-    /// Combines the lanes of the region it is in; the one way out of a region. `mode` is `average` or `sum`.
-    Merge { id: String, mode: String },
+    /// Combines the lanes of the region it is in, as `mode` says; the one way out of a region.
+    Merge { id: String, mode: MergeMode },
 }
 
 impl Node {
@@ -85,6 +84,24 @@ impl Node {
             | Node::Merge { id, .. } => id,
         }
     }
+}
+
+/// What an `interface` node connects the instrument to.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum InterfaceKind {
+    MidiIn,
+    MidiOut,
+    AudioIn,
+    AudioOut,
+}
+
+/// How a `merge` node combines the lanes.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MergeMode {
+    Average,
+    Sum,
 }
 
 /// A node together with the ids of the regions whose `nodes` it is listed in, the outermost first.
@@ -275,8 +292,23 @@ mod tests {
         assert_eq!(graph.edges.len(), 0);
         assert_eq!(graph.nodes[0].id(), "midi_in_0");
         assert!(
-            matches!(&graph.nodes[0], Node::Interface { interface, .. } if interface == "midi_in")
+            matches!(&graph.nodes[0], Node::Interface { interface: InterfaceKind::MidiIn, .. })
         );
+    }
+
+    #[test]
+    fn test_unknown_interface_and_merge_mode_name_the_node_and_the_allowed_values() {
+        let cases = [
+            (r#"{ "id": "cv_in_0", "kind": "interface", "interface": "cv_in" }"#, "node 'cv_in_0'", "`midi_in`, `midi_out`, `audio_in`, `audio_out`"),
+            (r#"{ "id": "merge_0", "kind": "merge", "mode": "max" }"#, "node 'merge_0'", "`average` or `sum`"),
+        ];
+
+        for (node, named, allowed) in cases {
+            let error = format!(r#"{{ "nodes": [ {node} ] }}"#).parse::<PatchGraph>().unwrap_err();
+
+            let message = format!("{error:#}");
+            assert!(message.contains(named) && message.contains(allowed), "{message}");
+        }
     }
 
     #[test]

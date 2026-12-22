@@ -1,7 +1,9 @@
 use eyre::{bail, ensure, eyre, Result, WrapErr};
 use std::collections::{HashMap, HashSet};
 use crate::catalog::{Arity, CallStyle, PortSpec, UnitCatalog, UnitSpec, ValueKind, ValueType};
-use crate::patch_graph::{DefaultValue, Edge, Node, PatchGraph, PlacedNode, PortRef};
+use crate::patch_graph::{DefaultValue, Edge, InterfaceKind, Node, PatchGraph, PlacedNode, PortRef};
+
+pub use crate::patch_graph::MergeMode;
 
 /// Where a buffer or a node lives: once for the whole patch, or once per lane of the regions it is in.
 /// `path` lists those regions, the outermost first. The lanes of nested regions lie next to each other:
@@ -39,12 +41,6 @@ impl Domain {
   pub fn can_be_read_from(&self, consumer: &[String]) -> bool {
     consumer.starts_with(self.path())
   }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MergeMode {
-  Average,
-  Sum,
 }
 
 #[derive(Debug, Clone)]
@@ -204,13 +200,12 @@ fn analyze_node(
 
 fn behavior_of(node: &Node, catalog: &dyn UnitCatalog) -> Result<Behavior> {
   match node {
-    Node::Interface { interface, .. } => match interface.as_str() {
-      "midi_in" => Ok(Behavior::MidiIn),
-      "midi_out" => Ok(Behavior::MidiOut),
-      "audio_in" => Ok(Behavior::AudioIn),
-      "audio_out" => Ok(Behavior::AudioOut),
-      other => bail!("interface '{other}' is not supported yet"),
-    },
+    Node::Interface { interface, .. } => Ok(match interface {
+      InterfaceKind::MidiIn => Behavior::MidiIn,
+      InterfaceKind::MidiOut => Behavior::MidiOut,
+      InterfaceKind::AudioIn => Behavior::AudioIn,
+      InterfaceKind::AudioOut => Behavior::AudioOut,
+    }),
     Node::Region { id, region, lanes, .. } => {
       let spec = catalog
         .find(region)
@@ -238,15 +233,7 @@ fn behavior_of(node: &Node, catalog: &dyn UnitCatalog) -> Result<Behavior> {
       ensure!(matches_node_kind, "node '{id}' has the wrong kind for unit '{unit}', which is a {}", unit_kind_name(&spec.call_style));
       Ok(Behavior::Unit { spec })
     }
-    Node::Merge { mode, .. } => match mode.as_str() {
-      "average" => Ok(Behavior::Merge {
-        mode: MergeMode::Average,
-      }),
-      "sum" => Ok(Behavior::Merge {
-        mode: MergeMode::Sum,
-      }),
-      other => bail!("merge mode '{other}' is not supported (expected 'average' or 'sum')"),
-    },
+    Node::Merge { mode, .. } => Ok(Behavior::Merge { mode: *mode }),
   }
 }
 
