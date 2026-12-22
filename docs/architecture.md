@@ -68,7 +68,7 @@ repository, and the Studio works the same way wherever they are.
 | `creator`     | yes      | Handle of who made the instrument                                |
 | `handle`      | yes      | Handle of the instrument: name of the generated crate and executable |
 | `version`     | yes      | Semantic version                                                 |
-| `kahuna`      | no       | Semver requirement on the toolchain, e.g. `"0.1"`                |
+| `kahuna`      | yes      | Semver requirement on the toolchain, e.g. `"0.1"`                |
 | `[libraries]` | no       | Unit libraries besides `kahuna-std` (not supported yet)          |
 
 A handle is kebab case: `[a-z][a-z0-9]*(-[a-z0-9]+)*`. `{creator}/{handle}` identifies an instrument, written like a
@@ -79,7 +79,7 @@ Three things have versions of their own: the toolchain (compiler, runtime and en
 `kahuna` states which toolchain versions can build the instrument, written like the version of a Cargo dependency. The
 compiler's version stands for the toolchain. `build` and `live` compare it before they look at the rest of the file, so
 an instrument for a newer Kahuna is reported as such, even when it uses keys this one doesn't know. Reading the file
-with `kahuna_patch::instrument` compares nothing: a tool can open any instrument.
+with `kahuna_patch::instrument` compares nothing: a tool can open instruments for every toolchain version.
 
 `patch.json` and `parameters.json` are
 both structured and both touched by tooling (the Studio writes patches; the compiler can seed parameter

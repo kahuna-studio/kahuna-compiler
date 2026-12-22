@@ -239,7 +239,7 @@ mod tests {
   use super::*;
 
   fn metadata() -> InstrumentMetadata {
-    "name = \"My Synth\"\nhandle = \"my-synth\"\ncreator = \"kahuna-studio\"\nversion = \"0.2.0\"\n".parse().unwrap()
+    "name = \"My Synth\"\nhandle = \"my-synth\"\ncreator = \"kahuna-studio\"\nversion = \"0.2.0\"\nkahuna = \"0.1\"\n".parse().unwrap()
   }
 
   fn library(key: &str) -> CargoDependency {

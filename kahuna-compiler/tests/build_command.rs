@@ -56,7 +56,7 @@ fn build_of_an_instrument_for_another_kahuna_fails_and_names_both_versions() {
     let instrument_dir = copy_golden_synth("other-kahuna");
     let instrument_file = instrument_dir.join("instrument.toml");
     let metadata = fs::read_to_string(&instrument_file).unwrap();
-    fs::write(&instrument_file, format!("{metadata}kahuna = \"99.0\"\n")).unwrap();
+    fs::write(&instrument_file, metadata.replace("kahuna = \"0.1\"", "kahuna = \"99.0\"")).unwrap();
 
     let output = compiler(&[Path::new("build"), &instrument_dir]);
 

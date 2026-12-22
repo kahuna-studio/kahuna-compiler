@@ -44,7 +44,7 @@ version = "0.1.0"
 kahuna = "0.1"
 ```
 
-`kahuna` is optional and names the Kahuna versions that can build the instrument, written like the version of a Cargo
+`kahuna` names the Kahuna versions that can build the instrument, written like the version of a Cargo
 dependency (`"0.1"` is any 0.1.x). `build` and `live` refuse an instrument that requires another version.
 
 The patch wires together units: modules (oscillators, envelopes, filters), converters (a MIDI event stream into a

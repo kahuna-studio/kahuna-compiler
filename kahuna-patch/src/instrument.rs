@@ -23,10 +23,9 @@ pub struct InstrumentMetadata {
   #[serde(rename = "creator")]
   pub creator_handle: String,
   pub version: Version,
-  /// The Kahuna versions that can build this instrument, e.g. `kahuna = "0.1"`. Without it, every
-  /// version tries. Parsing doesn't compare it with anything, see [`InstrumentMetadata::from_dir_for_toolchain`].
-  #[serde(rename = "kahuna", skip_serializing_if = "Option::is_none")]
-  pub toolchain_requirement: Option<VersionReq>,
+  /// The Kahuna versions that can build this instrument, e.g. `kahuna = "0.1"`. Parsing doesn't compare it with anything, see [`InstrumentMetadata::from_dir_for_toolchain`].
+  #[serde(rename = "kahuna")]
+  pub toolchain_requirement: VersionReq,
   /// Unit libraries this instrument uses, written like Cargo dependencies
   /// (`kahuna-std = "0.1"`, `my-units = { path = "../my-units" }`, ...).
   /// `kahuna-std` is available to every instrument and not listed here.
@@ -72,7 +71,7 @@ fn parse_file(path: &Path, contents: &str) -> Result<InstrumentMetadata> {
   contents.parse().wrap_err_with(|| format!("Cannot parse {}", path.display()))
 }
 
-/// A file whose requirement can't be read passes: parsing it reports what is wrong with it.
+/// A file whose requirement is missing or can't be read passes: parsing it reports what is wrong with it.
 fn ensure_toolchain_satisfies(contents: &str, toolchain: &Version) -> Result<()> {
   match toml::from_str::<ToolchainKey>(contents) {
     Ok(ToolchainKey { kahuna: Some(requirement) }) => {
@@ -100,7 +99,7 @@ struct InstrumentFile {
   creator: String,
   handle: String,
   version: Version,
-  kahuna: Option<VersionReq>,
+  kahuna: VersionReq,
   #[serde(default)]
   libraries: BTreeMap<String, toml::Value>,
 }
@@ -146,7 +145,7 @@ fn is_handle(text: &str) -> bool {
 mod tests {
   use super::*;
 
-  const VALID: &str = "name = \"Aurora Veil\"\nhandle = \"aurora-veil\"\ncreator = \"kahuna-studio\"\nversion = \"0.1.0\"\n";
+  const VALID: &str = "name = \"Aurora Veil\"\nhandle = \"aurora-veil\"\ncreator = \"kahuna-studio\"\nversion = \"0.1.0\"\nkahuna = \"0.1\"\n";
 
   fn parse(fields: &str) -> Result<InstrumentMetadata, String> {
     fields.parse::<InstrumentMetadata>().map_err(|error| error.to_string())
@@ -191,28 +190,26 @@ mod tests {
   }
 
   #[test]
-  fn the_toolchain_requirement_is_optional() {
-    assert_eq!(parse(VALID).unwrap().toolchain_requirement, None);
-    let metadata = parse(&format!("{VALID}kahuna = \"0.1\"\n")).unwrap();
-    assert_eq!(metadata.toolchain_requirement, Some(VersionReq::parse("0.1").unwrap()));
+  fn the_toolchain_requirement_is_required() {
+    assert_eq!(parse(VALID).unwrap().toolchain_requirement, VersionReq::parse("0.1").unwrap());
+    let error = with("kahuna = \"0.1\"\n", "").unwrap_err();
+    assert!(error.contains("missing field `kahuna`"), "{error}");
   }
 
   #[test]
   fn the_toolchain_requirement_must_be_a_semver_requirement() {
-    let error = parse(&format!("{VALID}kahuna = \"latest\"\n")).unwrap_err();
+    let error = with("kahuna = \"0.1\"", "kahuna = \"latest\"").unwrap_err();
     assert!(error.contains("kahuna"), "{error}");
   }
 
   #[test]
   fn a_satisfied_toolchain_requirement_passes() {
-    for fields in [VALID.to_string(), format!("{VALID}kahuna = \"0.1\"\n")] {
-      ensure_toolchain_satisfies(&fields, &Version::new(0, 1, 7)).unwrap();
-    }
+    ensure_toolchain_satisfies(VALID, &Version::new(0, 1, 7)).unwrap();
   }
 
   #[test]
   fn an_unsatisfied_toolchain_requirement_names_both_versions() {
-    let fields = format!("{VALID}kahuna = \"0.2\"\nkey-of-a-newer-kahuna = true\n");
+    let fields = format!("{}key-of-a-newer-kahuna = true\n", VALID.replace("kahuna = \"0.1\"", "kahuna = \"0.2\""));
     let error = ensure_toolchain_satisfies(&fields, &Version::new(0, 1, 0)).unwrap_err().to_string();
     assert_eq!(error, "the instrument requires Kahuna '^0.2', but this is Kahuna 0.1.0");
   }
@@ -231,7 +228,7 @@ mod tests {
 
   #[test]
   fn written_metadata_reads_back() {
-    let metadata = parse(&format!("{VALID}kahuna = \"0.1\"\n")).unwrap();
+    let metadata = parse(VALID).unwrap();
     let written = toml::to_string(&metadata).unwrap();
     assert_eq!(written.parse::<InstrumentMetadata>().unwrap(), metadata);
   }
