@@ -49,7 +49,7 @@ Replies:
 |----------------------------------------|--------------------------------------------------------------------------------|
 | `{"type":"ready","sample_rate":48000}` | The instrument is playing. Always the first line                               |
 | `{"type":"applied"}`                   | The patch plays from the next block on                                         |
-| `{"type":"rejected","error":"…"}`      | Nothing changed. Also the reply to a line that cannot be read                  |
+| `{"type":"rejected","error":"…"}`      | Nothing changed. `error` has one line per error of the patch. Also the reply to a line that cannot be read |
 
 The second line, after `ready`, is the reply for the `patch.json` the host started with. Every `patch` request and
 every unreadable line gets exactly one reply, in the order of the requests. The host does not write `patch.json`;
@@ -62,5 +62,4 @@ can be opened.
 
 - Units are compiled into the host. A change of unit code, or of the libraries, needs a restart of `live`.
 - There is no ramp between the old and the new patch, so a change can click.
-- Only the first error of a patch is reported.
 - The devices are the system defaults.

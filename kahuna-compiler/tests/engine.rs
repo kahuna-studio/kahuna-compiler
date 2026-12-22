@@ -20,7 +20,7 @@ use kahuna_core::io_nodes::{AudioInputNode, AudioOutputNode, IoNodeFactory, Midi
 use kahuna_core::patch::KahunaPatch;
 use kahuna_core::{MidiEvent, ModuleEnv};
 use kahuna_engine::{Editor, Engine, MAX_PENDING_UPDATES};
-use kahuna_patch::analysis::{analyze, AnalyzedPatch};
+use kahuna_patch::analysis::{analyze, AnalyzedPatch, Behavior, MergeMode};
 
 include!("fixtures/registry/kahuna-std.rs");
 
@@ -84,9 +84,10 @@ fn a_change_with_an_error_leaves_the_engine_playing() {
     let (mut engine, mut editor) = editable_engine("golden-synth", &devices);
     devices.midi.lock().unwrap().push(MidiEvent::NoteOn { note: 60, velocity: 100 });
     assert!(peak_of_block(&mut engine, &devices) > 0.0);
-    let averaged_events = patch_of("engine-features", |patch| {
-        patch.replace(r#""id": "merge_events", "kind": "merge", "mode": "sum""#, r#""id": "merge_events", "kind": "merge", "mode": "average""#)
-    });
+    // the analysis rejects such a patch, so it is made wrong afterwards
+    let mut averaged_events = patch_of("engine-features", |patch| patch.to_string());
+    let merge = averaged_events.nodes.iter_mut().find(|node| node.id == "merge_events").unwrap();
+    merge.behavior = Behavior::Merge { mode: MergeMode::Average };
 
     let error = editor.update(&averaged_events).unwrap_err();
 

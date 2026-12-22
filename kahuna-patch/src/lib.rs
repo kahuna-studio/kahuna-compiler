@@ -4,5 +4,6 @@
 
 pub mod analysis;
 pub mod catalog;
+pub mod diagnostics;
 pub mod instrument;
 pub mod patch_graph;

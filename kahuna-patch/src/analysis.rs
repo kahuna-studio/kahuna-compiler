@@ -1,6 +1,6 @@
-use eyre::{bail, ensure, eyre, Result, WrapErr};
 use std::collections::{HashMap, HashSet};
 use crate::catalog::{Arity, CallStyle, PortSpec, UnitCatalog, UnitSpec, ValueKind, ValueType};
+use crate::diagnostics::{Diagnostic, DiagnosticCode, Diagnostics};
 use crate::patch_graph::{DefaultValue, Edge, InterfaceKind, Node, PatchGraph, PlacedNode, PortRef};
 
 pub use crate::patch_graph::MergeMode;
@@ -135,70 +135,148 @@ impl AnalyzedPatch {
   }
 }
 
-pub fn analyze(graph: &PatchGraph, catalog: &dyn UnitCatalog) -> Result<AnalyzedPatch> {
-  let placed = graph.placed_nodes();
-  validate_node_ids(&placed)?;
-  validate_edge_endpoints(graph, &placed)?;
-  validate_default_targets(graph, &placed)?;
+/// Validates the patch against the catalog and returns its nodes in the order they run.
+///
+/// All independent errors are reported. What only follows from an error is left out: the consumers of a
+/// node whose outputs are unknown are not checked for what that node would have given them.
+pub fn analyze(graph: &PatchGraph, catalog: &dyn UnitCatalog) -> Result<AnalyzedPatch, Diagnostics> {
+  let all_placed = graph.placed_nodes();
+  let mut seen = HashSet::new();
+  let placed = all_placed.iter().filter(|placed| seen.insert(placed.node.id())).cloned().collect::<Vec<_>>();
 
-  let nodes = topological_order(placed, graph)?
-    .into_iter()
-    .try_fold(Vec::new(), |mut analyzed, placed| {
-      let analyzed_node = analyze_node(&placed, graph, catalog, &analyzed)
-        .wrap_err_with(|| format!("while analyzing node '{}'", placed.node.id()))?;
-      analyzed.push(analyzed_node);
-      Ok::<_, eyre::Report>(analyzed)
-    })?;
+  let mut analysis = Analysis {
+    graph,
+    catalog,
+    outputs: HashMap::new(),
+    nodes: Vec::new(),
+    diagnostics: [
+      node_id_errors(&all_placed),
+      edge_endpoint_errors(graph, &placed),
+      default_target_errors(graph, &placed),
+    ]
+    .concat(),
+  };
+  for step in evaluation_order(placed, graph) {
+    match step {
+      Step::Node(placed) => analysis.analyze_node(&placed),
+      Step::Cycle(members) => analysis.report_cycle(&members),
+    }
+  }
 
-  Ok(AnalyzedPatch { nodes })
+  if analysis.diagnostics.is_empty() {
+    Ok(AnalyzedPatch { nodes: analysis.nodes })
+  } else {
+    Err(Diagnostics(analysis.diagnostics))
+  }
 }
 
-fn analyze_node(
-  placed: &PlacedNode,
-  graph: &PatchGraph,
-  catalog: &dyn UnitCatalog,
-  analyzed: &[AnalyzedNode],
-) -> Result<AnalyzedNode> {
-  let node = placed.node;
-  let wired = graph
-    .edges
-    .iter()
-    .filter(|edge| edge.to.node == node.id())
-    .map(|edge| resolve_source(edge, analyzed).map(|source| (edge, source)))
-    .collect::<Result<Vec<_>>>()?;
-  let sources = wired
-    .iter()
-    .map(|(_, source)| source.clone())
-    .collect::<Vec<_>>();
-
-  let (run_domain, output_domain) = derive_domains(placed, &sources)?;
-  let behavior = behavior_of(node, catalog)?;
-  let (input_ports, output_ports) = port_specs(&behavior, &sources);
-
-  let defaults = defaults_of_node(graph, node.id());
-  let inputs = resolve_inputs(node.id(), &input_ports, &wired, &defaults, accepts_defaults(&behavior))?;
-  let outputs = output_ports
-    .iter()
-    .map(|port| BufferRef {
-      node_id: node.id().to_string(),
-      port_name: port.name.clone(),
-      kind: resolved_output_kind(port.kind, &inputs),
-      value_type: port.value_type.clone(),
-      domain: output_domain.clone(),
-    })
-    .collect();
-
-  Ok(AnalyzedNode {
-    id: node.id().to_string(),
-    unit: unit_of(node),
-    behavior,
-    run_domain,
-    inputs,
-    outputs,
-  })
+struct Analysis<'a> {
+  graph: &'a PatchGraph,
+  catalog: &'a dyn UnitCatalog,
+  /// The output ports of the nodes analysed so far. A node that is missing here has unknown outputs,
+  /// as has a port without buffer.
+  outputs: HashMap<String, Vec<(String, Option<BufferRef>)>>,
+  nodes: Vec<AnalyzedNode>,
+  diagnostics: Vec<Diagnostic>,
 }
 
-fn behavior_of(node: &Node, catalog: &dyn UnitCatalog) -> Result<Behavior> {
+/// An edge into a node, with the buffer it reads; `None` if an error has left that unknown.
+type Wired<'a> = (&'a Edge, Option<BufferRef>);
+
+impl<'a> Analysis<'a> {
+  fn analyze_node(&mut self, placed: &PlacedNode) {
+    let graph = self.graph;
+    let node = placed.node;
+    let wired = graph
+      .edges
+      .iter()
+      .filter(|edge| edge.to.node == node.id())
+      .map(|edge| (edge, self.resolve_source(edge)))
+      .collect::<Vec<_>>();
+    let sources = wired.iter().filter_map(|(_, source)| source.clone()).collect::<Vec<_>>();
+
+    let behavior = match behavior_of(node, self.catalog) {
+      Ok(behavior) => behavior,
+      Err(error) => return self.diagnostics.push(error),
+    };
+    self.diagnostics.extend(unreadable_source_errors(placed, &wired));
+
+    // a merge takes kind, type and lanes from what it merges
+    let is_merge = matches!(node, Node::Merge { .. });
+    if is_merge && sources.is_empty() && !wired.is_empty() {
+      return;
+    }
+    let (run_domain, output_domain) = match derive_domains(placed, &sources) {
+      Ok(domains) => domains,
+      Err(error) => return self.diagnostics.push(error),
+    };
+    self.diagnostics.extend(averaged_events_error(node, &sources));
+
+    let (input_ports, output_ports) = port_specs(&behavior, &sources);
+    let defaults = defaults_of_node(graph, node.id());
+    let errors_before = self.diagnostics.len();
+    let inputs = resolve_inputs(node.id(), &input_ports, &wired, &defaults, accepts_defaults(&behavior), &mut self.diagnostics);
+    let inputs_are_complete =
+      self.diagnostics.len() == errors_before && wired.iter().all(|(_, source)| source.is_some());
+
+    let outputs = output_ports
+      .iter()
+      .map(|port| {
+        let kind = resolved_output_kind(port.kind, &inputs);
+        // without a signal, a value operator gives a parameter only if nothing is missing
+        let is_known = port.kind != ValueKind::Number || kind == ValueKind::Signal || inputs_are_complete;
+        let buffer = is_known.then(|| BufferRef {
+          node_id: node.id().to_string(),
+          port_name: port.name.clone(),
+          kind,
+          value_type: port.value_type.clone(),
+          domain: output_domain.clone(),
+        });
+        (port.name.clone(), buffer)
+      })
+      .collect::<Vec<_>>();
+    self.outputs.insert(node.id().to_string(), outputs.clone());
+
+    self.nodes.push(AnalyzedNode {
+      id: node.id().to_string(),
+      unit: unit_of(node),
+      behavior,
+      run_domain,
+      inputs,
+      outputs: outputs.into_iter().filter_map(|(_, buffer)| buffer).collect(),
+    });
+  }
+
+  fn resolve_source(&mut self, edge: &Edge) -> Option<BufferRef> {
+    if edge.from.index.is_some() {
+      let message = format!("output port '{}' must not be indexed", edge.from);
+      self.diagnostics.push(Diagnostic::new(DiagnosticCode::InvalidIndex, message).at_edge(edge));
+      return None;
+    }
+    let ports = self.outputs.get(&edge.from.node)?;
+    match ports.iter().find(|(name, _)| *name == edge.from.port) {
+      Some((_, buffer)) => buffer.clone(),
+      None => {
+        let message = format!("edge source '{}' does not exist", edge.from);
+        let error = Diagnostic::new(DiagnosticCode::UnknownPort, message).at_port(&edge.from.node, &edge.from.port);
+        self.diagnostics.push(error.at_edge(edge));
+        None
+      }
+    }
+  }
+
+  fn report_cycle(&mut self, members: &[&str]) {
+    let message = format!("patch graph contains a cycle among: {}", members.join(", "));
+    let error = Diagnostic::new(DiagnosticCode::Cycle, message);
+    self.diagnostics.push(match members.first() {
+      Some(first) => error.at_node(first),
+      None => error,
+    });
+  }
+}
+
+fn behavior_of(node: &Node, catalog: &dyn UnitCatalog) -> Result<Behavior, Diagnostic> {
+  let error = |code, message: String| Diagnostic::new(code, message).at_node(node.id());
   match node {
     Node::Interface { interface, .. } => Ok(match interface {
       InterfaceKind::MidiIn => Behavior::MidiIn,
@@ -210,27 +288,33 @@ fn behavior_of(node: &Node, catalog: &dyn UnitCatalog) -> Result<Behavior> {
       let spec = catalog
         .find(region)
         .cloned()
-        .ok_or_else(|| eyre!("region '{id}' uses unknown unit '{region}'"))?;
-      ensure!(
-        matches!(spec.call_style, CallStyle::Region),
-        "region '{id}' uses the unit '{region}', which is a {} and not a region",
-        unit_kind_name(&spec.call_style)
-      );
-      ensure!(*lanes > 0, "region '{id}' needs at least one lane");
+        .ok_or_else(|| error(DiagnosticCode::UnknownUnit, format!("region '{id}' uses unknown unit '{region}'")))?;
+      if !matches!(spec.call_style, CallStyle::Region) {
+        let kind = unit_kind_name(&spec.call_style);
+        let message = format!("region '{id}' uses the unit '{region}', which is a {kind} and not a region");
+        return Err(error(DiagnosticCode::WrongUnitKind, message));
+      }
+      if *lanes == 0 {
+        return Err(error(DiagnosticCode::InvalidLanes, format!("region '{id}' needs at least one lane")));
+      }
       Ok(Behavior::Region { spec, lanes: *lanes })
     }
     Node::Module { id, unit } | Node::Converter { id, unit } | Node::Operator { id, unit } => {
       let spec = catalog
         .find(unit)
         .cloned()
-        .ok_or_else(|| eyre!("node '{id}' uses unknown unit '{unit}'"))?;
+        .ok_or_else(|| error(DiagnosticCode::UnknownUnit, format!("node '{id}' uses unknown unit '{unit}'")))?;
       let matches_node_kind = matches!(
         (node, &spec.call_style),
         (Node::Module { .. }, CallStyle::Module)
           | (Node::Converter { .. }, CallStyle::Converter)
           | (Node::Operator { .. }, CallStyle::ValueOperator { .. })
       );
-      ensure!(matches_node_kind, "node '{id}' has the wrong kind for unit '{unit}', which is a {}", unit_kind_name(&spec.call_style));
+      if !matches_node_kind {
+        let kind = unit_kind_name(&spec.call_style);
+        let message = format!("node '{id}' has the wrong kind for unit '{unit}', which is a {kind}");
+        return Err(error(DiagnosticCode::WrongUnitKind, message));
+      }
       Ok(Behavior::Unit { spec })
     }
     Node::Merge { mode, .. } => Ok(Behavior::Merge { mode: *mode }),
@@ -293,30 +377,28 @@ fn port_specs(behavior: &Behavior, sources: &[BufferRef]) -> (Vec<PortSpec>, Vec
 /// around it, or once if it is outside of all; its outputs hold the lanes inside of it. A `merge` is the
 /// only node that leaves the lanes of its region: it runs and has its output where the region around that
 /// region runs. Anything coming into a region from outside reaches every lane.
-fn derive_domains(placed: &PlacedNode, sources: &[BufferRef]) -> Result<(Domain, Domain)> {
+fn derive_domains(placed: &PlacedNode, sources: &[BufferRef]) -> Result<(Domain, Domain), Diagnostic> {
   let id = placed.node.id();
   let enclosing = placed.regions.iter().map(|region| region.to_string()).collect::<Vec<_>>();
+  let misplaced = |message: String| Diagnostic::new(DiagnosticCode::InvalidPlacement, message).at_node(id);
 
   match (placed.node, placed.region()) {
-    (Node::Interface { .. }, Some(region)) => bail!("interface '{id}' cannot be inside region '{region}'"),
-    (Node::Merge { .. }, None) => {
-      bail!("merge node '{id}' is outside of any region: put it into the nodes of the region it combines")
-    }
-    (Node::Region { id, .. }, _) => {
-      ensure_sources_are_readable(id, &enclosing, sources)?;
-      Ok((Domain::of_path(&enclosing), Domain::of_path(&[enclosing.clone(), vec![id.clone()]].concat())))
+    (Node::Interface { .. }, Some(region)) => Err(misplaced(format!("interface '{id}' cannot be inside region '{region}'"))),
+    (Node::Merge { .. }, None) => Err(misplaced(format!(
+      "merge node '{id}' is outside of any region: put it into the nodes of the region it combines"
+    ))),
+    (Node::Region { .. }, _) => {
+      Ok((Domain::of_path(&enclosing), Domain::of_path(&[enclosing.clone(), vec![id.to_string()]].concat())))
     }
     (Node::Merge { .. }, Some(region)) => {
       let all_sources_are_lanes_of_the_region = sources.iter().all(|source| source.domain == Domain::of_path(&enclosing));
-      ensure!(
-        !sources.is_empty() && all_sources_are_lanes_of_the_region,
-        "merge node '{id}' needs input from the region '{region}' it is in"
-      );
+      if sources.is_empty() || !all_sources_are_lanes_of_the_region {
+        return Err(misplaced(format!("merge node '{id}' needs input from the region '{region}' it is in")));
+      }
       let outside = Domain::of_path(&enclosing[..enclosing.len() - 1]);
       Ok((outside.clone(), outside))
     }
     _ => {
-      ensure_sources_are_readable(id, &enclosing, sources)?;
       let domain = Domain::of_path(&enclosing);
       Ok((domain.clone(), domain))
     }
@@ -324,16 +406,33 @@ fn derive_domains(placed: &PlacedNode, sources: &[BufferRef]) -> Result<(Domain,
 }
 
 /// A node can read what is outside of all regions, and the lanes of the regions it is in. What other
-/// lanes have produced reaches it only through a merge.
-fn ensure_sources_are_readable(id: &str, enclosing: &[String], sources: &[BufferRef]) -> Result<()> {
-  let Some(unreadable) = sources.iter().find(|source| !source.domain.can_be_read_from(enclosing)) else {
-    return Ok(());
-  };
-  let other = unreadable.domain.innermost_region().unwrap_or_default();
-  match enclosing.last() {
-    Some(region) => bail!("node '{id}' in region '{region}' reads the lanes of region '{other}'"),
-    None => bail!("node '{id}' is fed by the lanes of region '{other}', route it through a merge node of that region"),
+/// lanes have produced reaches it only through a merge. A merge itself has its own, stricter rule.
+fn unreadable_source_errors(placed: &PlacedNode, wired: &[Wired]) -> Vec<Diagnostic> {
+  if matches!(placed.node, Node::Merge { .. }) {
+    return Vec::new();
   }
+  let id = placed.node.id();
+  let enclosing = placed.regions.iter().map(|region| region.to_string()).collect::<Vec<_>>();
+  wired
+    .iter()
+    .filter_map(|(edge, source)| {
+      let source = source.as_ref().filter(|source| !source.domain.can_be_read_from(&enclosing))?;
+      let other = source.domain.innermost_region().unwrap_or_default();
+      let message = match enclosing.last() {
+        Some(region) => format!("node '{id}' in region '{region}' reads the lanes of region '{other}'"),
+        None => format!("node '{id}' is fed by the lanes of region '{other}', route it through a merge node of that region"),
+      };
+      Some(Diagnostic::new(DiagnosticCode::UnreadableLanes, message).at_port(id, &edge.to.port).at_edge(edge))
+    })
+    .collect()
+}
+
+fn averaged_events_error(node: &Node, sources: &[BufferRef]) -> Option<Diagnostic> {
+  let Node::Merge { id, mode: MergeMode::Average } = node else { return None };
+  sources.iter().any(|source| source.kind == ValueKind::Events).then(|| {
+    let message = format!("merge node '{id}' joins events, which cannot be averaged: use the mode 'sum' to collect them");
+    Diagnostic::new(DiagnosticCode::AveragedEvents, message).at_node(id)
+  })
 }
 
 /// The values the patch gives to input ports of the node: port name and value.
@@ -342,29 +441,30 @@ type NodeDefaults<'a> = Vec<(String, &'a DefaultValue)>;
 fn resolve_inputs(
   node_id: &str,
   ports: &[PortSpec],
-  wired: &[(&Edge, BufferRef)],
+  wired: &[Wired],
   defaults: &NodeDefaults,
   defaults_allowed: bool,
-) -> Result<Vec<ResolvedInput>> {
-  if let Some((edge, _)) = wired
-    .iter()
-    .find(|(edge, _)| !ports.iter().any(|port| port.name == edge.to.port))
-  {
-    bail!("node '{node_id}' has no input port '{}'", edge.to.port);
+  diagnostics: &mut Vec<Diagnostic>,
+) -> Vec<ResolvedInput> {
+  let is_port = |name: &str| ports.iter().any(|port| port.name == name);
+  diagnostics.extend(wired.iter().filter(|(edge, _)| !is_port(&edge.to.port)).map(|(edge, _)| {
+    let message = format!("node '{node_id}' has no input port '{}'", edge.to.port);
+    Diagnostic::new(DiagnosticCode::UnknownPort, message).at_port(node_id, &edge.to.port).at_edge(edge)
+  }));
+  diagnostics.extend(defaults.iter().filter(|(name, _)| !is_port(name)).map(|(name, _)| {
+    let message = format!("node '{node_id}' has no input port '{name}', so it cannot have a default");
+    Diagnostic::new(DiagnosticCode::UnknownPort, message).at_port(node_id, name)
+  }));
+  if !defaults.is_empty() && !defaults_allowed {
+    let message = format!("node '{node_id}' cannot have defaults: only modules and operators have inputs with defaults");
+    diagnostics.push(Diagnostic::new(DiagnosticCode::InvalidDefault, message).at_node(node_id));
   }
-  if let Some((port, _)) = defaults.iter().find(|(name, _)| !ports.iter().any(|port| port.name == *name)) {
-    bail!("node '{node_id}' has no input port '{port}', so it cannot have a default");
-  }
-  ensure!(
-    defaults.is_empty() || defaults_allowed,
-    "node '{node_id}' cannot have defaults: only modules and operators have inputs with defaults"
-  );
 
   ports
     .iter()
     .map(|port| {
       let value = defaults.iter().find(|(name, _)| *name == port.name).map(|(_, value)| *value);
-      resolve_input(node_id, port, wired, value, defaults_allowed)
+      resolve_input(node_id, port, wired, value.filter(|_| defaults_allowed), defaults_allowed, diagnostics)
     })
     .collect()
 }
@@ -372,35 +472,43 @@ fn resolve_inputs(
 fn resolve_input(
   node_id: &str,
   port: &PortSpec,
-  wired: &[(&Edge, BufferRef)],
+  wired: &[Wired],
   patch_default: Option<&DefaultValue>,
   defaults_allowed: bool,
-) -> Result<ResolvedInput> {
-  let (modulating, feeding): (Vec<_>, Vec<_>) = wired
+  diagnostics: &mut Vec<Diagnostic>,
+) -> ResolvedInput {
+  let edges = wired.iter().filter(|(edge, _)| edge.to.port == port.name).collect::<Vec<_>>();
+  // with an edge or a value that could not be read, the port is not known to be missing anything
+  let has_unknown_source = edges.iter().any(|(_, source)| source.is_none());
+  let constant = patch_default.map(|value| constant_for(node_id, port, value));
+  let has_patch_default = constant.is_some();
+  let constant = constant.and_then(|constant| constant.map_err(|error| diagnostics.push(error)).ok());
+
+  let (modulating, feeding): (Vec<_>, Vec<_>) = edges.into_iter().partition(|(edge, _)| edge.amount.is_some());
+  let mut known = feeding
     .iter()
-    .filter(|(edge, _)| edge.to.port == port.name)
-    .partition(|(edge, _)| edge.amount.is_some());
-  let mut connections = feeding
-    .into_iter()
-    .map(|(edge, source)| Connection {
-      index: edge.to.index,
-      source: source.clone(),
+    .filter_map(|(edge, source)| {
+      source.clone().map(|source| (*edge, Connection { index: edge.to.index, source }))
     })
     .collect::<Vec<_>>();
-  connections.sort_by_key(|connection| connection.index);
+  known.sort_by_key(|(_, connection)| connection.index);
 
-  let patch_default = patch_default.map(|value| constant_for(node_id, port, value)).transpose()?;
-  let can_have_default = defaults_allowed && matches!(port.kind, ValueKind::Parameter | ValueKind::Number);
-  validate_connections(node_id, port, &connections, patch_default.is_some(), can_have_default)?;
+  diagnostics.extend(known.iter().filter_map(|(edge, connection)| type_mismatch(node_id, port, edge, &connection.source)));
+  let connections = known.into_iter().map(|(_, connection)| connection).collect::<Vec<_>>();
+  if !has_unknown_source {
+    let can_have_default = defaults_allowed && matches!(port.kind, ValueKind::Parameter | ValueKind::Number);
+    diagnostics.extend(connection_error(node_id, port, &connections, has_patch_default, can_have_default));
+  }
 
-  let modulations = resolve_modulations(node_id, port, &modulating, !connections.is_empty() || patch_default.is_some(), defaults_allowed)?;
+  let has_start_value = !feeding.is_empty() || has_patch_default;
+  let modulations = resolve_modulations(node_id, port, &modulating, has_start_value, defaults_allowed, diagnostics);
 
-  Ok(ResolvedInput {
+  ResolvedInput {
     port: port.clone(),
     connections,
     modulations,
-    default: patch_default.or(port.default.map(Constant::Number)),
-  })
+    default: constant.or(port.default.map(Constant::Number)),
+  }
 }
 
 /// The edges with an `amount` to a port. Only `f32` parameters of modules can be modulated, by `f32` signals
@@ -408,38 +516,60 @@ fn resolve_input(
 fn resolve_modulations(
   node_id: &str,
   port: &PortSpec,
-  modulating: &[&(&Edge, BufferRef)],
+  modulating: &[&Wired],
   has_start_value: bool,
   is_module: bool,
-) -> Result<Vec<Modulation>> {
+  diagnostics: &mut Vec<Diagnostic>,
+) -> Vec<Modulation> {
   if modulating.is_empty() {
-    return Ok(Vec::new());
+    return Vec::new();
   }
   let target = format!("{node_id}.{}", port.name);
-  ensure!(
-    is_module && port.kind == ValueKind::Parameter && port.arity != Arity::Variadic && port.value_type.matches(&ValueType::f32()),
-    "'{target}' cannot be modulated: an amount is for the f32 parameter inputs of modules"
-  );
-  ensure!(
-    has_start_value,
-    "'{target}' is modulated but has no value to start from: connect it or give it a value in the defaults of the patch"
-  );
+  let error = |message: String| Diagnostic::new(DiagnosticCode::InvalidModulation, message).at_port(node_id, &port.name);
+
+  if !(is_module && port.kind == ValueKind::Parameter && port.arity != Arity::Variadic && port.value_type.matches(&ValueType::f32())) {
+    diagnostics.push(error(format!("'{target}' cannot be modulated: an amount is for the f32 parameter inputs of modules")));
+    return Vec::new();
+  }
+  if !has_start_value {
+    diagnostics.push(error(format!(
+      "'{target}' is modulated but has no value to start from: connect it or give it a value in the defaults of the patch"
+    )));
+  }
 
   modulating
     .iter()
-    .map(|(edge, source)| {
-      ensure!(
-        matches!(source.kind, ValueKind::Signal | ValueKind::Parameter) && source.value_type.matches(&ValueType::f32()),
-        "'{}.{}' cannot modulate '{target}': it provides {}, and only f32 signals and parameters modulate",
-        source.node_id,
-        source.port_name,
-        describe(source.kind, &source.value_type)
-      );
-      ensure!(edge.to.index.is_none(), "input '{target}' is not indexed");
-      let amount = edge.amount.as_ref().and_then(|amount| amount.as_f64()).ok_or_else(|| eyre!("the amount of the edge to '{target}' is not a number"))?;
-      Ok(Modulation { source: source.clone(), amount: amount as f32 })
+    .filter_map(|(edge, source)| {
+      let source = source.as_ref()?;
+      match modulation(&target, edge, source) {
+        Ok(modulation) => Some(modulation),
+        Err(message) => {
+          diagnostics.push(error(message).at_edge(edge));
+          None
+        }
+      }
     })
     .collect()
+}
+
+fn modulation(target: &str, edge: &Edge, source: &BufferRef) -> Result<Modulation, String> {
+  if !(matches!(source.kind, ValueKind::Signal | ValueKind::Parameter) && source.value_type.matches(&ValueType::f32())) {
+    return Err(format!(
+      "'{}.{}' cannot modulate '{target}': it provides {}, and only f32 signals and parameters modulate",
+      source.node_id,
+      source.port_name,
+      describe(source.kind, &source.value_type)
+    ));
+  }
+  if edge.to.index.is_some() {
+    return Err(format!("input '{target}' is not indexed"));
+  }
+  let amount = edge
+    .amount
+    .as_ref()
+    .and_then(|amount| amount.as_f64())
+    .ok_or_else(|| format!("the amount of the edge to '{target}' is not a number"))?;
+  Ok(Modulation { source: source.clone(), amount: amount as f32 })
 }
 
 /// Only modules and value operators take defaults: the inputs of the other nodes are events or lanes.
@@ -448,30 +578,28 @@ fn accepts_defaults(behavior: &Behavior) -> bool {
 }
 
 /// The value of a default for `port`: a number for an `f32` port, `true` or `false` for a `bool` port.
-fn constant_for(node_id: &str, port: &PortSpec, value: &DefaultValue) -> Result<Constant> {
-  ensure!(
-    port.arity != Arity::Variadic,
-    "default for '{node_id}.{}' is not possible: the port takes several connections",
-    port.name
-  );
-  ensure!(
-    matches!(port.kind, ValueKind::Parameter | ValueKind::Number),
-    "default for '{node_id}.{}' is not possible: the port takes {}, and only parameters have defaults",
-    port.name,
-    describe(port.kind, &port.value_type)
-  );
+fn constant_for(node_id: &str, port: &PortSpec, value: &DefaultValue) -> Result<Constant, Diagnostic> {
+  let target = format!("{node_id}.{}", port.name);
+  let error = |message: String| Diagnostic::new(DiagnosticCode::InvalidDefault, message).at_port(node_id, &port.name);
+
+  if port.arity == Arity::Variadic {
+    return Err(error(format!("default for '{target}' is not possible: the port takes several connections")));
+  }
+  if !matches!(port.kind, ValueKind::Parameter | ValueKind::Number) {
+    let takes = describe(port.kind, &port.value_type);
+    return Err(error(format!("default for '{target}' is not possible: the port takes {takes}, and only parameters have defaults")));
+  }
   match (port.value_type.name.as_str(), value) {
-    ("f32", DefaultValue::Number(number)) => {
-      let number = number.as_f64().ok_or_else(|| eyre!("default for '{node_id}.{}' is not a number", port.name))?;
-      Ok(Constant::Number(number as f32))
-    }
+    ("f32", DefaultValue::Number(number)) => number
+      .as_f64()
+      .map(|number| Constant::Number(number as f32))
+      .ok_or_else(|| error(format!("default for '{target}' is not a number"))),
     ("bool", DefaultValue::Bool(flag)) => Ok(Constant::Bool(*flag)),
-    ("f32", DefaultValue::Bool(_)) => bail!("default for '{node_id}.{}' must be a number", port.name),
-    ("bool", DefaultValue::Number(_)) => bail!("default for '{node_id}.{}' must be true or false", port.name),
-    (other, _) => bail!(
-      "default for '{node_id}.{}' is not possible: defaults are for ports of f32 and bool, this one takes {other}",
-      port.name
-    ),
+    ("f32", DefaultValue::Bool(_)) => Err(error(format!("default for '{target}' must be a number"))),
+    ("bool", DefaultValue::Number(_)) => Err(error(format!("default for '{target}' must be true or false"))),
+    (other, _) => Err(error(format!(
+      "default for '{target}' is not possible: defaults are for ports of f32 and bool, this one takes {other}"
+    ))),
   }
 }
 
@@ -488,17 +616,25 @@ fn defaults_of_node<'a>(graph: &'a PatchGraph, node_id: &str) -> NodeDefaults<'a
 }
 
 /// Every key of `defaults` names a port of a node of the patch, like `adsr_0.release`.
-fn validate_default_targets(graph: &PatchGraph, placed: &[PlacedNode]) -> Result<()> {
-  for key in graph.defaults.keys() {
-    let port = key.parse::<PortRef>().wrap_err_with(|| format!("invalid key '{key}' in defaults"))?;
-    ensure!(port.index.is_none(), "invalid key '{key}' in defaults: a default belongs to a port, not to one of its connections");
-    ensure!(
-      placed.iter().any(|node| node.node.id() == port.node),
-      "default '{key}' is for the node '{}', which does not exist",
-      port.node
-    );
-  }
-  Ok(())
+fn default_target_errors(graph: &PatchGraph, placed: &[PlacedNode]) -> Vec<Diagnostic> {
+  graph
+    .defaults
+    .keys()
+    .filter_map(|key| {
+      let invalid = |message: String| Some(Diagnostic::new(DiagnosticCode::InvalidDefault, message));
+      match key.parse::<PortRef>() {
+        Err(error) => invalid(format!("invalid key '{key}' in defaults: {error}")),
+        Ok(port) if port.index.is_some() => invalid(format!(
+          "invalid key '{key}' in defaults: a default belongs to a port, not to one of its connections"
+        )),
+        Ok(port) if !placed.iter().any(|node| node.node.id() == port.node) => {
+          let message = format!("default '{key}' is for the node '{}', which does not exist", port.node);
+          Some(Diagnostic::new(DiagnosticCode::UnknownNode, message).at_port(&port.node, &port.port))
+        }
+        Ok(_) => None,
+      }
+    })
+    .collect()
 }
 
 /// A value operator's `Number` output carries an audio signal as soon as one input does,
@@ -519,106 +655,62 @@ fn describe(kind: ValueKind, value_type: &ValueType) -> String {
   format!("{kind:?} of {}", value_type.name)
 }
 
-fn validate_connections(
+fn type_mismatch(node_id: &str, port: &PortSpec, edge: &Edge, source: &BufferRef) -> Option<Diagnostic> {
+  if port.kind.accepts(source.kind) && port.value_type.matches(&source.value_type) {
+    return None;
+  }
+  let message = format!(
+    "type mismatch on '{node_id}.{}': expected {}, but '{}.{}' provides {}",
+    port.name,
+    describe(port.kind, &port.value_type),
+    source.node_id,
+    source.port_name,
+    describe(source.kind, &source.value_type)
+  );
+  Some(Diagnostic::new(DiagnosticCode::TypeMismatch, message).at_port(node_id, &port.name).at_edge(edge))
+}
+
+/// What is wrong with the number and the indices of the connections of an input.
+fn connection_error(
   node_id: &str,
   port: &PortSpec,
   connections: &[Connection],
   has_default: bool,
   can_have_default: bool,
-) -> Result<()> {
-  if let Some(mismatch) = connections.iter().find(|connection| {
-    !port.kind.accepts(connection.source.kind) || !port.value_type.matches(&connection.source.value_type)
-  }) {
-    bail!(
-            "type mismatch on '{node_id}.{}': expected {}, but '{}.{}' provides {}",
-            port.name,
-            describe(port.kind, &port.value_type),
-            mismatch.source.node_id,
-            mismatch.source.port_name,
-            describe(mismatch.source.kind, &mismatch.source.value_type)
-        );
-  }
+) -> Option<Diagnostic> {
+  let target = format!("{node_id}.{}", port.name);
+  let found = connections.len();
+  let error = |code, message: String| Some(Diagnostic::new(code, message).at_port(node_id, &port.name));
+  let indexed = connections.iter().any(|connection| connection.index.is_some());
+  let not_indexed = || error(DiagnosticCode::InvalidIndex, format!("input '{target}' is not indexed"));
 
   match port.arity {
-    Arity::Required => {
+    Arity::Required if !(found == 1 || (found == 0 && has_default)) => {
       let hint = if can_have_default { ", or a value in the defaults of the patch" } else { "" };
-      ensure!(
-                connections.len() == 1 || (connections.is_empty() && has_default),
-                "required input '{node_id}.{}' needs exactly one connection, found {}{hint}",
-                port.name,
-                connections.len()
-            );
-      validate_unindexed(node_id, port, connections)
+      let code = if found == 0 { DiagnosticCode::MissingConnection } else { DiagnosticCode::TooManyConnections };
+      error(code, format!("required input '{target}' needs exactly one connection, found {found}{hint}"))
     }
-    Arity::Optional => {
-      ensure!(
-                connections.len() <= 1,
-                "input '{node_id}.{}' accepts at most one connection, found {}",
-                port.name,
-                connections.len()
-            );
-      validate_unindexed(node_id, port, connections)
+    Arity::Optional if found > 1 => {
+      error(DiagnosticCode::TooManyConnections, format!("input '{target}' accepts at most one connection, found {found}"))
     }
-    Arity::Variadic => {
-      ensure!(
-                connections.len() >= port.min_connections,
-                "input '{node_id}.{}' needs at least {} connections, found {}",
-                port.name,
-                port.min_connections,
-                connections.len()
-            );
-      validate_contiguous_indices(node_id, port, connections)
-    }
+    Arity::Required | Arity::Optional if indexed => not_indexed(),
+    Arity::Variadic if found < port.min_connections => error(
+      DiagnosticCode::MissingConnection,
+      format!("input '{target}' needs at least {} connections, found {found}", port.min_connections),
+    ),
+    Arity::Variadic => index_error(&target, connections)
+      .and_then(|message| error(DiagnosticCode::InvalidIndex, message)),
+    _ => None,
   }
 }
 
-fn validate_unindexed(node_id: &str, port: &PortSpec, connections: &[Connection]) -> Result<()> {
-  ensure!(
-        connections
-            .iter()
-            .all(|connection| connection.index.is_none()),
-        "input '{node_id}.{}' is not indexed",
-        port.name
-    );
-  Ok(())
-}
-
-fn validate_contiguous_indices(
-  node_id: &str,
-  port: &PortSpec,
-  connections: &[Connection],
-) -> Result<()> {
-  let indices = connections
-    .iter()
-    .map(|connection| connection.index)
-    .collect::<Option<Vec<_>>>()
-    .ok_or_else(|| eyre!("every connection to '{node_id}.{}' needs an index", port.name))?;
-
-  ensure!(
-        !indices.is_empty() && indices.iter().copied().eq(0..indices.len()),
-        "indices of '{node_id}.{}' must be contiguous and start at 0, found {indices:?}",
-        port.name
-    );
-  Ok(())
-}
-
-fn resolve_source(edge: &Edge, analyzed: &[AnalyzedNode]) -> Result<BufferRef> {
-  ensure!(
-        edge.from.index.is_none(),
-        "output port '{}' must not be indexed",
-        edge.from
-    );
-
-  analyzed
-    .iter()
-    .find(|node| node.id == edge.from.node)
-    .and_then(|node| {
-      node.outputs
-        .iter()
-        .find(|output| output.port_name == edge.from.port)
-    })
-    .cloned()
-    .ok_or_else(|| eyre!("edge source '{}' does not exist", edge.from))
+/// The indices of the connections of a variadic input, sorted, count from 0 without gaps.
+fn index_error(target: &str, connections: &[Connection]) -> Option<String> {
+  let Some(indices) = connections.iter().map(|connection| connection.index).collect::<Option<Vec<_>>>() else {
+    return Some(format!("every connection to '{target}' needs an index"));
+  };
+  let contiguous = !indices.is_empty() && indices.iter().copied().eq(0..indices.len());
+  (!contiguous).then(|| format!("indices of '{target}' must be contiguous and start at 0, found {indices:?}"))
 }
 
 /// Node ids are written like `adsr_0` or `to-freq_0`: a unit's short name and a number. Hyphens are
@@ -632,62 +724,88 @@ fn is_valid_node_id(id: &str) -> bool {
     && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
-fn validate_node_ids(placed: &[PlacedNode]) -> Result<()> {
+fn node_id_errors(placed: &[PlacedNode]) -> Vec<Diagnostic> {
   let mut seen = HashSet::new();
-  if let Some(duplicate) = placed.iter().map(|placed| placed.node.id()).find(|id| !seen.insert(*id)) {
-    bail!("duplicate node id '{duplicate}'");
-  }
-
   let mut rust_names: HashMap<String, &str> = HashMap::new();
-  for id in placed.iter().map(|placed| placed.node.id()) {
-    ensure!(
-      is_valid_node_id(id),
-      "node id '{id}' is not valid: start with a letter or '_', then use letters, digits, '_' and '-'"
-    );
-    if let Some(other) = rust_names.insert(rust_name(id), id) {
-      bail!("node ids '{other}' and '{id}' would both become '{}' in the generated code", rust_name(id));
-    }
-  }
-  Ok(())
-}
-
-fn validate_edge_endpoints(graph: &PatchGraph, placed: &[PlacedNode]) -> Result<()> {
-  let known_ids = placed.iter().map(|placed| placed.node.id()).collect::<HashSet<_>>();
-  let unknown = graph
-    .edges
+  placed
     .iter()
-    .flat_map(|edge| [&edge.from, &edge.to])
-    .find(|port| !known_ids.contains(port.node.as_str()));
-
-  match unknown {
-    Some(port) => bail!("edge references unknown node '{}'", port.node),
-    None => Ok(()),
-  }
+    .map(|placed| placed.node.id())
+    .filter_map(|id| {
+      let error = |code, message: String| Some(Diagnostic::new(code, message).at_node(id));
+      if !seen.insert(id) {
+        return error(DiagnosticCode::DuplicateNodeId, format!("duplicate node id '{id}'"));
+      }
+      if !is_valid_node_id(id) {
+        let message = format!("node id '{id}' is not valid: start with a letter or '_', then use letters, digits, '_' and '-'");
+        return error(DiagnosticCode::InvalidNodeId, message);
+      }
+      let other = rust_names.insert(rust_name(id), id)?;
+      let message = format!("node ids '{other}' and '{id}' would both become '{}' in the generated code", rust_name(id));
+      error(DiagnosticCode::InvalidNodeId, message)
+    })
+    .collect()
 }
 
-/// Kahn-style ordering that keeps the declaration order among independent nodes.
-fn topological_order<'a>(placed: Vec<PlacedNode<'a>>, graph: &PatchGraph) -> Result<Vec<PlacedNode<'a>>> {
-  let mut pending = placed;
-  let mut ordered: Vec<PlacedNode<'a>> = Vec::with_capacity(pending.len());
-
-  while !pending.is_empty() {
-    let ready_position = pending
-      .iter()
-      .position(|candidate| all_sources_ordered(candidate.node, graph, &ordered))
-      .ok_or_else(|| {
-        let stuck = pending.iter().map(|placed| placed.node.id()).collect::<Vec<_>>();
-        eyre!("patch graph contains a cycle among: {}", stuck.join(", "))
-      })?;
-    ordered.push(pending.remove(ready_position));
-  }
-
-  Ok(ordered)
-}
-
-fn all_sources_ordered(candidate: &Node, graph: &PatchGraph, ordered: &[PlacedNode]) -> bool {
+fn edge_endpoint_errors(graph: &PatchGraph, placed: &[PlacedNode]) -> Vec<Diagnostic> {
+  let known_ids = placed.iter().map(|placed| placed.node.id()).collect::<HashSet<_>>();
   graph
     .edges
     .iter()
-    .filter(|edge| edge.to.node == candidate.id())
-    .all(|edge| ordered.iter().any(|done| done.node.id() == edge.from.node))
+    .flat_map(|edge| [&edge.from, &edge.to].map(|end| (edge, end)))
+    .filter(|(_, end)| !known_ids.contains(end.node.as_str()))
+    .map(|(edge, end)| {
+      let message = format!("edge references unknown node '{}'", end.node);
+      Diagnostic::new(DiagnosticCode::UnknownNode, message).at_node(&end.node).at_edge(edge)
+    })
+    .collect()
+}
+
+enum Step<'a> {
+  Node(PlacedNode<'a>),
+  /// Nodes that feed each other, in the direction of the signal.
+  Cycle(Vec<&'a str>),
+}
+
+/// Kahn-style ordering that keeps the declaration order among independent nodes. Each cycle is one step,
+/// so that what follows it can still be ordered.
+fn evaluation_order<'a>(placed: Vec<PlacedNode<'a>>, graph: &'a PatchGraph) -> Vec<Step<'a>> {
+  let mut pending = placed;
+  let mut steps = Vec::with_capacity(pending.len());
+
+  while !pending.is_empty() {
+    let ready = pending.iter().position(|candidate| pending_source(candidate.node.id(), graph, &pending).is_none());
+    match ready {
+      Some(position) => steps.push(Step::Node(pending.remove(position))),
+      None => {
+        let members = find_cycle(graph, &pending);
+        pending.retain(|placed| !members.contains(&placed.node.id()));
+        steps.push(Step::Cycle(members));
+      }
+    }
+  }
+
+  steps
+}
+
+/// A node that feeds `node` and is not ordered yet.
+fn pending_source<'a>(node: &str, graph: &PatchGraph, pending: &[PlacedNode<'a>]) -> Option<&'a str> {
+  graph
+    .edges
+    .iter()
+    .filter(|edge| edge.to.node == node)
+    .find_map(|edge| pending.iter().map(|placed| placed.node.id()).find(|id| *id == edge.from.node))
+}
+
+/// Follows the sources upstream until a node repeats. Only for when every pending node has a pending source.
+fn find_cycle<'a>(graph: &PatchGraph, pending: &[PlacedNode<'a>]) -> Vec<&'a str> {
+  let mut path = vec![pending[0].node.id()];
+  loop {
+    let Some(source) = pending_source(path[path.len() - 1], graph, pending) else { return path };
+    if let Some(start) = path.iter().position(|id| *id == source) {
+      let mut cycle = path.split_off(start);
+      cycle.reverse();
+      return cycle;
+    }
+    path.push(source);
+  }
 }

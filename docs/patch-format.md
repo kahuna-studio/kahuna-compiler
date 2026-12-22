@@ -105,6 +105,25 @@ and is not checked against a value.
 | A node reads what is outside of all regions and the lanes of the regions it is in. What other lanes have produced reaches it only through a merge.                                                                                                        | `reads the lanes of region`, `route it through a merge`                                                   |
 | Events only merge with the mode `sum`.                                                                                                                                                                                                                    | `cannot be averaged`                                                                                      |
 
+## Diagnostics
+
+A patch is checked in two steps, and each reports all errors it finds: first every node, edge and default that
+cannot be read, then, if all can be read, the rules above. What only follows from another error is not reported: if a
+unit is unknown, for instance, the nodes that read from it are not told that their input is missing.
+
+Each error has a `code`, a `message`, and where it applies the `node`, the `port` of that node and the `edge` (`from`
+and `to`):
+
+| Codes                                                                    | About                                         |
+|--------------------------------------------------------------------------|-----------------------------------------------|
+| `invalid_json`, `invalid_patch`                                          | The file as a whole                           |
+| `invalid_node`, `invalid_edge`, `invalid_default`                        | One entry that cannot be read or used         |
+| `duplicate_node_id`, `invalid_node_id`                                   | Node ids                                      |
+| `unknown_node`, `unknown_port`, `unknown_unit`, `wrong_unit_kind`        | References                                    |
+| `invalid_lanes`, `invalid_placement`, `unreadable_lanes`, `averaged_events` | Regions and merges                         |
+| `cycle`                                                                  | Nodes that feed each other                    |
+| `type_mismatch`, `missing_connection`, `too_many_connections`, `invalid_index`, `invalid_modulation` | Connections     |
+
 ## Changing the format
 
 A change to the structure is a change to the types in `kahuna-patch/src/patch_graph.rs`; regenerate the schema and commit it with the

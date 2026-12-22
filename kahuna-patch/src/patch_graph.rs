@@ -1,4 +1,5 @@
-use eyre::{bail, Result, WrapErr};
+use crate::diagnostics::{Diagnostic, DiagnosticCode, Diagnostics, EdgeLocation};
+use eyre::{bail, Result};
 use schemars::{json_schema, JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
@@ -227,46 +228,132 @@ impl From<PortRef> for String {
     }
 }
 
+/// Reports every node, edge and default that cannot be read, not only the first.
 impl FromStr for PatchGraph {
-    type Err = eyre::Error;
+    type Err = Diagnostics;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        /// Nodes stay raw JSON first, so a node that fails to parse can be named in the error.
+        /// The entries stay raw JSON first, so that each one that fails to parse can be named in an error.
         #[derive(Deserialize)]
         struct RawPatchGraph {
             nodes: Vec<serde_json::Value>,
             #[serde(default)]
-            edges: Vec<Edge>,
+            edges: Vec<serde_json::Value>,
             #[serde(default)]
-            defaults: BTreeMap<String, DefaultValue>,
+            defaults: BTreeMap<String, serde_json::Value>,
         }
 
-        let raw: RawPatchGraph = serde_json::from_str(s).wrap_err("failed to parse patch graph")?;
-        let nodes = parse_nodes(raw.nodes).wrap_err("failed to parse patch graph")?;
-        Ok(PatchGraph { nodes, edges: raw.edges, defaults: raw.defaults })
+        let raw: RawPatchGraph = serde_json::from_str(s).map_err(|error| {
+            let code = if error.is_data() { DiagnosticCode::InvalidPatch } else { DiagnosticCode::InvalidJson };
+            Diagnostics(vec![parse_error(code, error)])
+        })?;
+
+        let (nodes, node_errors) = parse_each_node(raw.nodes);
+        let mut errors = node_errors;
+        let edges = raw
+            .edges
+            .into_iter()
+            .enumerate()
+            .filter_map(|(position, value)| parse_edge(position, value).map_err(|error| errors.push(error)).ok())
+            .collect();
+        let defaults = raw
+            .defaults
+            .into_iter()
+            .filter_map(|(key, value)| parse_default(key, value).map_err(|error| errors.push(error)).ok())
+            .collect();
+
+        if errors.is_empty() {
+            Ok(PatchGraph { nodes, edges, defaults })
+        } else {
+            Err(Diagnostics(errors))
+        }
+    }
+}
+
+fn parse_error(code: DiagnosticCode, problem: impl std::fmt::Display) -> Diagnostic {
+    Diagnostic::new(code, format!("failed to parse patch graph: {problem}"))
+}
+
+fn parse_each_node(values: Vec<serde_json::Value>) -> (Vec<Node>, Vec<Diagnostic>) {
+    let (nodes, errors): (Vec<_>, Vec<_>) = values
+        .into_iter()
+        .enumerate()
+        .map(|(position, value)| parse_node(position, value))
+        .unzip();
+    (nodes.into_iter().flatten().collect(), errors.into_iter().flatten().collect())
+}
+
+/// The nodes of a region are read one by one like those of the graph, then the region itself.
+fn parse_node(position: usize, mut value: serde_json::Value) -> (Option<Node>, Vec<Diagnostic>) {
+    let id = value.get("id").and_then(|id| id.as_str()).map(str::to_string);
+    let described = describe_node(id.as_deref(), position);
+
+    let inside = match value.get("kind").and_then(|kind| kind.as_str()) {
+        Some("region") => value.get_mut("nodes").and_then(|nodes| nodes.as_array_mut()).map(std::mem::take),
+        _ => None,
+    };
+    let (children, child_errors) = parse_each_node(inside.unwrap_or_default());
+    let mut errors = child_errors
+        .into_iter()
+        .map(|error| {
+            let message = error.message.replacen("failed to parse patch graph: ", &format!("failed to parse patch graph: {described}: "), 1);
+            Diagnostic { message, ..error }
+        })
+        .collect::<Vec<_>>();
+
+    let node = reject_replaced_kinds(&value).and_then(|()| Ok(serde_json::from_value::<Node>(value)?));
+    match node {
+        Ok(Node::Region { id, region, lanes, .. }) => (Some(Node::Region { id, region, lanes, nodes: children }), errors),
+        Ok(node) => (Some(node), errors),
+        Err(error) => {
+            let error = parse_error(DiagnosticCode::InvalidNode, format!("{described}: {error:#}"));
+            errors.push(match &id {
+                Some(id) => error.at_node(id),
+                None => error,
+            });
+            (None, errors)
+        }
+    }
+}
+
+fn describe_node(id: Option<&str>, position: usize) -> String {
+    match id {
+        Some(id) => format!("node '{id}'"),
+        None => format!("node at position {position} has no id"),
+    }
+}
+
+fn parse_edge(position: usize, value: serde_json::Value) -> Result<Edge, Diagnostic> {
+    let end = |name: &str| value.get(name).and_then(|end| end.as_str()).unwrap_or_default().to_string();
+    let location = EdgeLocation { from: end("from"), to: end("to") };
+    serde_json::from_value::<Edge>(value).map_err(|error| {
+        let error = parse_error(DiagnosticCode::InvalidEdge, format!("edge at position {position}: {error}"));
+        Diagnostic { edge: Some(location), ..error }
+    })
+}
+
+fn parse_default(key: String, value: serde_json::Value) -> Result<(String, DefaultValue), Diagnostic> {
+    match serde_json::from_value(value) {
+        Ok(value) => Ok((key, value)),
+        Err(error) => {
+            let error = parse_error(DiagnosticCode::InvalidDefault, format!("default '{key}': {error}"));
+            Err(match key.split_once('.') {
+                Some((node, port)) => error.at_port(node, port),
+                None => error,
+            })
+        }
     }
 }
 
 /// The nodes of a region are parsed the same way as those of the graph, so a node at any depth is named in the error.
 fn deserialize_nodes<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Node>, D::Error> {
     let values = Vec::<serde_json::Value>::deserialize(deserializer)?;
-    parse_nodes(values).map_err(|error| serde::de::Error::custom(format!("{error:#}")))
-}
-
-fn parse_nodes(values: Vec<serde_json::Value>) -> Result<Vec<Node>> {
-    values
-        .into_iter()
-        .enumerate()
-        .map(|(position, value)| {
-            let id = value.get("id").and_then(|id| id.as_str()).map(str::to_string);
-            let described = match &id {
-                Some(id) => format!("node '{id}'"),
-                None => format!("node at position {position} has no id"),
-            };
-            reject_replaced_kinds(&value).wrap_err_with(|| described.clone())?;
-            serde_json::from_value::<Node>(value).wrap_err(described)
-        })
-        .collect()
+    let (nodes, errors) = parse_each_node(values);
+    if errors.is_empty() {
+        Ok(nodes)
+    } else {
+        Err(serde::de::Error::custom(Diagnostics(errors)))
+    }
 }
 
 /// Patches written before regions have a `poly` node, with the nodes of its region next to it.

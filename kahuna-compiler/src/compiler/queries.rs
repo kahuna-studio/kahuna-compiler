@@ -58,7 +58,7 @@ pub fn parse_patch_graph(db: &dyn salsa::Database, file: File) -> Option<PatchGr
         return None;
     };
 
-    match contents.parse::<PatchGraph>() {
+    match contents.parse::<PatchGraph>().map_err(eyre::Report::from) {
         Ok(graph) => {
             Log::info(
                 db,

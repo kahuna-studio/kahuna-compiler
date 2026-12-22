@@ -316,7 +316,8 @@ DAW's buffer callback or by `cpal` directly — that's decided entirely in `{ins
 
 `kahuna-patch` holds what does not depend on how a patch is run: the types of `instrument.toml` and `patch.json`, the interface of the unit
 catalog, and `analyze`, which validates a patch against a catalog and returns its nodes in the order they run, each
-with its unit, its lanes and resolved inputs. Two backends read this result, the code generator of the compiler and
+with its unit, its lanes and resolved inputs, or all errors of the patch as `Diagnostics`
+([codes](patch-format.md#diagnostics)). Parsing a `PatchGraph` reports its errors the same way. Two backends read this result, the code generator of the compiler and
 the engine (`kahuna-engine`), so both agree on which patches are valid and what they mean. The catalog is built from
 the library manifests in the compiler; `pipeline::load_instrument` returns it with the patch of an instrument.
 
