@@ -6,7 +6,7 @@ use std::process::{Command as Process, ExitCode};
 use kahuna_compiler::api::{patch_schema, write_library_manifest};
 use kahuna_compiler::database::CompilerDatabase;
 use kahuna_compiler::inputs::{load_workspace, INSTRUMENT_FILE};
-use kahuna_compiler::pipeline::{build_instrument, build_live_host, GENERATED_DIR, LIVE_DIR, PATCH_FILE};
+use kahuna_compiler::pipeline::{build_instrument, build_live_host, describe_catalog, CATALOG_DIR, GENERATED_DIR, LIVE_DIR, PATCH_FILE};
 use kahuna_compiler::runner::run;
 use notify_debouncer_mini::notify::RecursiveMode;
 use std::sync::mpsc;
@@ -60,6 +60,17 @@ enum Command {
         #[arg(long)]
         output_dir: Option<PathBuf>,
     },
+    /// Prints the units, interfaces and merges a patch of the instrument can be made of, as JSON
+    ///
+    /// Reads instrument.toml only, not patch.json (see docs/catalog.md).
+    Catalog {
+        /// Directory containing instrument.toml
+        instrument_dir: PathBuf,
+
+        /// Directory for the generated files instead of <instrument_dir>/.kahuna/catalog
+        #[arg(long)]
+        output_dir: Option<PathBuf>,
+    },
     /// Checks an instrument and checks it again whenever its files change
     Watch {
         /// Directory containing instrument.toml
@@ -90,6 +101,7 @@ fn run_command(command: Command) -> Result<()> {
     match command {
         Command::Build { instrument_dir, output_dir } => build(instrument_dir, output_dir),
         Command::Live { instrument_dir, watch, output_dir } => live(instrument_dir, watch, output_dir),
+        Command::Catalog { instrument_dir, output_dir } => catalog(instrument_dir, output_dir),
         Command::Watch { instrument_dir } => compile_and_watch(instrument_dir),
         Command::Schema => {
             println!("{}", serde_json::to_string_pretty(&patch_schema())?);
@@ -114,6 +126,16 @@ fn build(instrument_dir: PathBuf, output_dir: Option<PathBuf>) -> Result<()> {
     }
     println!("✓ Built '{}': {}", report.instrument_handle, report.artifact.display());
     println!("Run it with: {}", report.artifact.display());
+    Ok(())
+}
+
+/// Only the JSON goes to stdout: tools read it.
+fn catalog(instrument_dir: PathBuf, output_dir: Option<PathBuf>) -> Result<()> {
+    let instrument_dir = resolve_base_dir(instrument_dir)?;
+    let output_dir = output_dir.unwrap_or_else(|| instrument_dir.join(GENERATED_DIR).join(CATALOG_DIR));
+
+    let description = describe_catalog(&instrument_dir, &output_dir)?;
+    println!("{}", serde_json::to_string_pretty(&description)?);
     Ok(())
 }
 

@@ -128,6 +128,12 @@ Planned, in this order:
 - Plugin and standalone targets: a generated `{instrument}-plugin` crate that wraps `{instrument}` via `nice-plug`,
   built into a `.vst3`/`.clap` bundle.
 
+## Describing what a patch can be made of
+
+`kahuna-compiler catalog` resolves the libraries of an instrument like `build` and prints their units, the
+interfaces and the merge as JSON for editors, so they keep no list of ports of their own. Defaults and ranges
+come from the library manifests, the port rules from `kahuna-patch`. See [catalog](catalog.md).
+
 ## Playing an instrument while patching it
 
 The Studio does not load an instrument into its own process. `kahuna-compiler live my-synth/` runs it in a process of

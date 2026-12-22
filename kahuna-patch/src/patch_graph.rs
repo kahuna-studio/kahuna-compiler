@@ -96,12 +96,20 @@ pub enum InterfaceKind {
     AudioOut,
 }
 
+impl InterfaceKind {
+    pub const ALL: [InterfaceKind; 4] = [Self::MidiIn, Self::MidiOut, Self::AudioIn, Self::AudioOut];
+}
+
 /// How a `merge` node combines the lanes.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum MergeMode {
     Average,
     Sum,
+}
+
+impl MergeMode {
+    pub const ALL: [MergeMode; 2] = [Self::Average, Self::Sum];
 }
 
 /// A node together with the ids of the regions whose `nodes` it is listed in, the outermost first.

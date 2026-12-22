@@ -61,6 +61,20 @@ pub struct ResolvedLibraries {
   pub unsupported_units: Vec<String>,
   /// The libraries as dependencies of the generated crate.
   pub dependencies: Vec<CargoDependency>,
+  /// What the manifests declare about input ports for editors; patch analysis does not need it.
+  pub port_hints: HashMap<PortKey, PortHint>,
+}
+
+/// A unit as patches refer to it, and the name of one of its input ports.
+pub type PortKey = (String, String);
+
+/// What an editor shows for an input port.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PortHint {
+  /// What the port has while it is unconnected and the patch gives it no value.
+  pub default: Option<Json>,
+  /// `[low, high]`; values outside are still valid.
+  pub range: Option<[f64; 2]>,
 }
 
 /// Writes the `Cargo.toml` of the generated project in `output_dir`, locates every library, and reads their manifests.
@@ -96,11 +110,28 @@ pub fn resolve_libraries(metadata: &InstrumentMetadata, output_dir: &Path) -> Re
     }
   }
 
+  let port_hints = port_hints(&dependencies, &manifests);
+
   Ok(ResolvedLibraries {
+    port_hints,
     catalog: StaticCatalog::new(entries),
     unsupported_units,
     dependencies: cargo_dependencies,
   })
+}
+
+fn port_hints(dependencies: &[LibraryDependency], manifests: &[LibraryManifest]) -> HashMap<PortKey, PortHint> {
+  dependencies
+    .iter()
+    .zip(manifests)
+    .flat_map(|(dependency, manifest)| manifest.units.iter().map(move |unit| (format!("{}/{}", dependency.key, unit.id), unit)))
+    .flat_map(|(reference, unit)| {
+      unit.ports.iter().filter(|port| port.direction == PortDirection::Input).map(move |port| {
+        let hint = PortHint { default: port.default.clone(), range: port.range };
+        ((reference.clone(), port.name.clone()), hint)
+      })
+    })
+    .collect()
 }
 
 /// The manifest is written by `kahuna-compiler manifest`, but it is a file in a library's repository

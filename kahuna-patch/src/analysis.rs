@@ -254,33 +254,27 @@ fn unit_kind_name(call_style: &CallStyle) -> &'static str {
   }
 }
 
+/// The input and output ports of an `interface` node.
+pub fn interface_ports(interface: InterfaceKind) -> (Vec<PortSpec>, Vec<PortSpec>) {
+  let midi = || vec![PortSpec::required("midi_events", ValueKind::Events, ValueType::midi_event())];
+  let stereo = || ["left", "right"].map(|channel| PortSpec::required(channel, ValueKind::Signal, ValueType::f32())).to_vec();
+  match interface {
+    InterfaceKind::MidiIn => (vec![], midi()),
+    InterfaceKind::MidiOut => (midi(), vec![]),
+    InterfaceKind::AudioIn => (vec![], stereo()),
+    InterfaceKind::AudioOut => (stereo(), vec![]),
+  }
+}
+
 /// A merge has the kind and the type of what it merges: signals and parameters are combined with `Mix`,
 /// events are put one after another. Without a connection it has none yet; the missing connection is
 /// reported when the inputs are resolved.
 fn port_specs(behavior: &Behavior, sources: &[BufferRef]) -> (Vec<PortSpec>, Vec<PortSpec>) {
   match behavior {
-    Behavior::MidiIn => (
-      vec![],
-      vec![PortSpec::required("midi_events", ValueKind::Events, ValueType::midi_event())],
-    ),
-    Behavior::MidiOut => (
-      vec![PortSpec::required("midi_events", ValueKind::Events, ValueType::midi_event())],
-      vec![],
-    ),
-    Behavior::AudioIn => (
-      vec![],
-      vec![
-        PortSpec::required("left", ValueKind::Signal, ValueType::f32()),
-        PortSpec::required("right", ValueKind::Signal, ValueType::f32()),
-      ],
-    ),
-    Behavior::AudioOut => (
-      vec![
-        PortSpec::required("left", ValueKind::Signal, ValueType::f32()),
-        PortSpec::required("right", ValueKind::Signal, ValueType::f32()),
-      ],
-      vec![],
-    ),
+    Behavior::MidiIn => interface_ports(InterfaceKind::MidiIn),
+    Behavior::MidiOut => interface_ports(InterfaceKind::MidiOut),
+    Behavior::AudioIn => interface_ports(InterfaceKind::AudioIn),
+    Behavior::AudioOut => interface_ports(InterfaceKind::AudioOut),
     Behavior::Region { spec, .. } | Behavior::Unit { spec } => (spec.inputs.clone(), spec.outputs.clone()),
     Behavior::Merge { .. } => {
       let merged = sources.first().map_or_else(ValueType::f32, |source| source.value_type.clone());

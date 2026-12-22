@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use eyre::{Result, WrapErr};
 
+use crate::compilation_steps::catalog_description::catalog_description::{describe_libraries, CatalogDescription};
 use crate::compilation_steps::cargo_runner::cargo_runner::{build_release, cargo_program};
 use crate::compilation_steps::output_files::output_files::{ensure_gitignore, install_executable};
 use crate::compilation_steps::crate_writer::crate_writer::{clean_project, crate_dir, host_package_name, write_crate, write_host_crate};
@@ -42,6 +43,21 @@ pub struct GeneratedCrate {
   pub crate_dir: PathBuf,
   /// Units patches can't use yet, with the reason. Warnings, not errors.
   pub unsupported_units: Vec<String>,
+}
+
+/// Where the files of `describe_catalog` go, inside `GENERATED_DIR`, apart from those of `build` and `live`.
+pub const CATALOG_DIR: &str = "catalog";
+
+/// Reads `instrument.toml` and describes what the patch of the instrument can be made of. The patch is
+/// not read, so this also works while it is missing or has errors.
+pub fn describe_catalog(instrument_dir: &Path, output_dir: &Path) -> Result<CatalogDescription> {
+  let metadata = read_metadata(instrument_dir)?;
+  clean_project(&crate_dir(output_dir))?;
+  let resolved = resolve_libraries(&metadata, output_dir)?;
+  if is_inside_default_dir(instrument_dir, output_dir) {
+    ensure_gitignore(instrument_dir)?;
+  }
+  Ok(describe_libraries(&resolved))
 }
 
 #[derive(Debug)]
