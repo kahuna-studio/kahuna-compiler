@@ -111,7 +111,7 @@ A patch is checked in two steps, and each reports all errors it finds: first eve
 cannot be read, then, if all can be read, the rules above. What only follows from another error is not reported: if a
 unit is unknown, for instance, the nodes that read from it are not told that their input is missing.
 
-Each error has a `code`, a `message`, and where it applies the `node`, the `port` of that node and the `edge` (`from`
+[`kahuna-compiler analyze`](analyze.md) prints them as JSON. Each error has a `code`, a `message`, and where it applies the `node`, the `port` of that node and the `edge` (`from`
 and `to`):
 
 | Codes                                                                    | About                                         |

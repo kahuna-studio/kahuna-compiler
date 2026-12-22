@@ -3,6 +3,7 @@
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use eyre::{Result, WrapErr};
 
@@ -15,7 +16,9 @@ use kahuna_patch::instrument::InstrumentMetadata;
 use semver::Version;
 use crate::compilation_steps::library_resolver::library_resolver::{resolve_libraries, ResolvedLibraries};
 use crate::compilation_steps::patch_code_generator::patch_code_generator::generate_patch_source;
+use kahuna_patch::analysis::analyze;
 use kahuna_patch::catalog::StaticCatalog;
+use kahuna_patch::diagnostics::Diagnostics;
 use kahuna_patch::patch_graph::PatchGraph;
 
 /// The file in the instrument directory that holds the patch.
@@ -58,6 +61,20 @@ pub fn describe_catalog(instrument_dir: &Path, output_dir: &Path) -> Result<Cata
     ensure_gitignore(instrument_dir)?;
   }
   Ok(describe_libraries(&resolved))
+}
+
+/// Checks `patch`, the text of a `patch.json`, against the units of the instrument, and returns everything that
+/// is wrong with it; the list of a valid patch is empty. It reads `instrument.toml` but not `patch.json` and
+/// writes nothing into the instrument directory. An error means the patch could not be checked.
+pub fn analyze_patch(instrument_dir: &Path, patch: &str) -> Result<Diagnostics> {
+  let metadata = read_metadata(instrument_dir)?;
+  let graph = match patch.parse::<PatchGraph>() {
+    Ok(graph) => graph,
+    Err(diagnostics) => return Ok(diagnostics),
+  };
+  let scratch = ScratchDir::new("analyze");
+  let resolved = resolve_libraries(&metadata, &scratch.path)?;
+  Ok(analyze(&graph, &resolved.catalog).err().unwrap_or_else(|| Diagnostics(Vec::new())))
 }
 
 #[derive(Debug)]
@@ -150,6 +167,26 @@ pub fn build_live_host(instrument_dir: &Path, output_dir: &Path) -> Result<LiveH
     executable,
     unsupported_units: resolved.unsupported_units,
   })
+}
+
+/// A directory of its own in the system's temporary directory, removed when dropped.
+struct ScratchDir {
+  path: PathBuf,
+}
+
+impl ScratchDir {
+  fn new(purpose: &str) -> Self {
+    static COUNT: AtomicUsize = AtomicUsize::new(0);
+    let unique = format!("{}-{}", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed));
+    Self { path: std::env::temp_dir().join(format!("kahuna-{purpose}-{unique}")) }
+  }
+}
+
+impl Drop for ScratchDir {
+  fn drop(&mut self) {
+    // a leftover in the temporary directory is not worth failing for
+    let _ = fs::remove_dir_all(&self.path);
+  }
 }
 
 fn is_inside_default_dir(instrument_dir: &Path, output_dir: &Path) -> bool {

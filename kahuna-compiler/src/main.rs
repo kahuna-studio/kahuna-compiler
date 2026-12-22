@@ -1,3 +1,4 @@
+use std::io;
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
@@ -6,7 +7,7 @@ use std::process::{Command as Process, ExitCode};
 use kahuna_compiler::api::{patch_schema, write_library_manifest};
 use kahuna_compiler::database::CompilerDatabase;
 use kahuna_compiler::inputs::{load_workspace, INSTRUMENT_FILE};
-use kahuna_compiler::pipeline::{build_instrument, build_live_host, describe_catalog, CATALOG_DIR, GENERATED_DIR, LIVE_DIR, PATCH_FILE};
+use kahuna_compiler::pipeline::{analyze_patch, build_instrument, build_live_host, describe_catalog, CATALOG_DIR, GENERATED_DIR, LIVE_DIR, PATCH_FILE};
 use kahuna_compiler::runner::run;
 use notify_debouncer_mini::notify::RecursiveMode;
 use std::sync::mpsc;
@@ -71,6 +72,15 @@ enum Command {
         #[arg(long)]
         output_dir: Option<PathBuf>,
     },
+    /// Checks a patch from stdin against the instrument and prints its errors as JSON
+    ///
+    /// Reads instrument.toml and, from stdin, the text of a patch.json, which need not be saved. Prints an
+    /// array of diagnostics, empty for a valid patch, and writes nothing into the instrument directory
+    /// (see docs/analyze.md).
+    Analyze {
+        /// Directory containing instrument.toml
+        instrument_dir: PathBuf,
+    },
     /// Checks an instrument and checks it again whenever its files change
     Watch {
         /// Directory containing instrument.toml
@@ -102,6 +112,7 @@ fn run_command(command: Command) -> Result<()> {
         Command::Build { instrument_dir, output_dir } => build(instrument_dir, output_dir),
         Command::Live { instrument_dir, watch, output_dir } => live(instrument_dir, watch, output_dir),
         Command::Catalog { instrument_dir, output_dir } => catalog(instrument_dir, output_dir),
+        Command::Analyze { instrument_dir } => analyze(instrument_dir),
         Command::Watch { instrument_dir } => compile_and_watch(instrument_dir),
         Command::Schema => {
             println!("{}", serde_json::to_string_pretty(&patch_schema())?);
@@ -136,6 +147,16 @@ fn catalog(instrument_dir: PathBuf, output_dir: Option<PathBuf>) -> Result<()> {
 
     let description = describe_catalog(&instrument_dir, &output_dir)?;
     println!("{}", serde_json::to_string_pretty(&description)?);
+    Ok(())
+}
+
+/// A patch with errors is a successful analysis: the exit status tells whether it could be checked.
+fn analyze(instrument_dir: PathBuf) -> Result<()> {
+    let instrument_dir = resolve_base_dir(instrument_dir)?;
+    let patch = io::read_to_string(io::stdin()).wrap_err("Cannot read the patch from stdin")?;
+
+    let diagnostics = analyze_patch(&instrument_dir, &patch)?;
+    println!("{}", serde_json::to_string_pretty(&diagnostics)?);
     Ok(())
 }
 

@@ -134,6 +134,12 @@ Planned, in this order:
 interfaces and the merge as JSON for editors, so they keep no list of ports of their own. Defaults and ranges
 come from the library manifests, the port rules from `kahuna-patch`. See [catalog](catalog.md).
 
+## Checking a patch
+
+`kahuna-compiler analyze` takes a patch on stdin, resolves the libraries in a temporary project and prints the
+`Diagnostics` of parsing and analysis. Editors get the rules of the compiler this way instead of having their
+own. See [analyze](analyze.md).
+
 ## Playing an instrument while patching it
 
 The Studio does not load an instrument into its own process. `kahuna-compiler live my-synth/` runs it in a process of
