@@ -587,11 +587,7 @@
           "name": "scale",
           "value_type": "f32",
           "required": false,
-          "default": 1.0,
-          "range": [
-            -1.0,
-            1.0
-          ]
+          "default": 1.0
         },
         {
           "direction": "input",

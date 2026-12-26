@@ -26,7 +26,7 @@ pub fn invert(input: f32) -> f32 {
 #[kahuna_value_operator]
 pub fn scale_offset(
     input: f32,
-    #[input(default = 1.0, range = -1.0..=1.0)] scale: f32,
+    #[input(default = 1.0)] scale: f32,
     #[input(default = 0.0, range = -1.0..=1.0)] offset: f32,
 ) -> f32 {
     input * scale + offset

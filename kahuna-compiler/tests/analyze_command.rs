@@ -21,6 +21,7 @@ fn prints_the_errors_of_the_patch_from_stdin_with_their_place() {
   let diagnostics = diagnostics_of(&instrument("errors", "0.1"), patch);
 
   assert_eq!(diagnostics.as_array().unwrap().len(), 1, "{diagnostics}");
+  assert_eq!(diagnostics[0]["severity"], "error");
   assert_eq!(diagnostics[0]["code"], "missing_connection");
   assert_eq!(diagnostics[0]["node"], "sine_0");
   assert_eq!(diagnostics[0]["port"], "frequency");

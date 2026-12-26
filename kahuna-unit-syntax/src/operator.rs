@@ -167,6 +167,7 @@ fn read_input_attribute(attribute: &Attribute, port: &mut OperatorPort) -> syn::
     }
     let is_list = port.min_connections.is_some();
 
+    // `default` and `range` come in any order, so they are compared once both are read
     attribute.parse_nested_meta(|meta| {
         if meta.path.is_ident("default") {
             if is_list {
@@ -204,7 +205,12 @@ fn read_input_attribute(attribute: &Attribute, port: &mut OperatorPort) -> syn::
         } else {
             Err(meta.error("unknown key; expected `default`, `range`, or `min`"))
         }
-    })
+    })?;
+
+    match (port.range, &port.default_value) {
+        (Some(range), Some(default)) => range.check_default(default),
+        _ => Ok(()),
+    }
 }
 
 fn port_type(rust_type: &Type, type_parameters: &[Ident]) -> syn::Result<OperatorPortType> {
@@ -252,6 +258,18 @@ mod tests {
 
     fn port<'a>(operator: &'a OperatorDeclaration, name: &str) -> &'a OperatorPort {
         operator.ports.iter().find(|port| port.identifier == name).unwrap()
+    }
+
+    #[test]
+    fn rejects_a_default_outside_the_range_in_either_order() {
+        for source in [
+            "fn f(#[input(default = 3.0, range = 0.0..=1.0)] a: f32) -> f32 { a }",
+            "fn f(#[input(range = 0.0.., default = -1)] a: f32) -> f32 { a }",
+        ] {
+            let function = syn::parse_str::<ItemFn>(source).unwrap();
+            let error = parse_value_operator(&function, &UnitAttributes::default()).err().expect(source);
+            assert!(error.to_string().contains("outside the range"), "{source}: {error}");
+        }
     }
 
     #[test]

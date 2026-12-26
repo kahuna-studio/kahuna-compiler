@@ -18,7 +18,7 @@ use crate::compilation_steps::library_resolver::library_resolver::{resolve_libra
 use crate::compilation_steps::patch_code_generator::patch_code_generator::generate_patch_source;
 use kahuna_patch::analysis::analyze;
 use kahuna_patch::catalog::StaticCatalog;
-use kahuna_patch::diagnostics::Diagnostics;
+use kahuna_patch::diagnostics::{Diagnostic, Diagnostics};
 use kahuna_patch::patch_graph::PatchGraph;
 
 /// The file in the instrument directory that holds the patch.
@@ -36,6 +36,8 @@ pub struct GeneratedPatch {
   pub source: String,
   /// Units patches can't use yet, with the reason. Warnings, not errors.
   pub unsupported_units: Vec<String>,
+  /// Warnings about the patch.
+  pub warnings: Vec<Diagnostic>,
 }
 
 #[derive(Debug)]
@@ -46,6 +48,8 @@ pub struct GeneratedCrate {
   pub crate_dir: PathBuf,
   /// Units patches can't use yet, with the reason. Warnings, not errors.
   pub unsupported_units: Vec<String>,
+  /// Warnings about the patch.
+  pub warnings: Vec<Diagnostic>,
 }
 
 /// Where the files of `describe_catalog` go, inside `GENERATED_DIR`, apart from those of `build` and `live`.
@@ -74,7 +78,10 @@ pub fn analyze_patch(instrument_dir: &Path, patch: &str) -> Result<Diagnostics> 
   };
   let scratch = ScratchDir::new("analyze");
   let resolved = resolve_libraries(&metadata, &scratch.path)?;
-  Ok(analyze(&graph, &resolved.catalog).err().unwrap_or_else(|| Diagnostics(Vec::new())))
+  Ok(match analyze(&graph, &resolved.catalog) {
+    Ok(analyzed) => Diagnostics(analyzed.warnings),
+    Err(diagnostics) => diagnostics,
+  })
 }
 
 #[derive(Debug)]
@@ -113,6 +120,7 @@ pub fn generate_instrument_patch(instrument_dir: &Path, output_dir: &Path) -> Re
     instrument_handle: compiled.metadata.handle,
     source: compiled.source,
     unsupported_units: compiled.resolved.unsupported_units,
+    warnings: compiled.warnings,
   })
 }
 
@@ -128,6 +136,7 @@ pub fn generate_instrument_crate(instrument_dir: &Path, output_dir: &Path) -> Re
     instrument_handle: compiled.metadata.handle,
     crate_dir,
     unsupported_units: compiled.resolved.unsupported_units,
+    warnings: compiled.warnings,
   })
 }
 
@@ -207,6 +216,8 @@ pub struct BuildReport {
   pub executable: PathBuf,
   /// Units patches can't use yet, with the reason. Warnings, not errors.
   pub unsupported_units: Vec<String>,
+  /// Warnings about the patch.
+  pub warnings: Vec<Diagnostic>,
 }
 
 /// Generates the crate with `generate_instrument_crate`, builds it with `cargo build --release` and
@@ -241,6 +252,7 @@ fn build_instrument_with_cargo(cargo: &OsStr, instrument_dir: &Path, output_dir:
     artifact,
     executable,
     unsupported_units: generated.unsupported_units,
+    warnings: generated.warnings,
   })
 }
 
@@ -252,13 +264,15 @@ struct CompiledPatch {
   metadata: InstrumentMetadata,
   source: String,
   resolved: ResolvedLibraries,
+  warnings: Vec<Diagnostic>,
 }
 
 fn compile_patch(instrument_dir: &Path, output_dir: &Path) -> Result<CompiledPatch> {
   let Inputs { metadata, graph, resolved } = read_inputs(instrument_dir, output_dir)?;
-  let source = generate_patch_source(&graph, &resolved.catalog)
-    .wrap_err_with(|| format!("Cannot compile {}", instrument_dir.join(PATCH_FILE).display()))?;
-  Ok(CompiledPatch { metadata, source, resolved })
+  let cannot_compile = || format!("Cannot compile {}", instrument_dir.join(PATCH_FILE).display());
+  let analyzed = analyze(&graph, &resolved.catalog).wrap_err_with(cannot_compile)?;
+  let source = generate_patch_source(&analyzed).wrap_err_with(cannot_compile)?;
+  Ok(CompiledPatch { metadata, source, warnings: analyzed.warnings, resolved })
 }
 
 struct Inputs {

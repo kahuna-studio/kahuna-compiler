@@ -1,4 +1,7 @@
+use std::fmt;
+
 use crate::literal_value;
+use crate::DefaultValue;
 use crate::LiteralValue;
 use syn::Expr;
 
@@ -20,6 +23,25 @@ impl PortRange {
       "Frequency" => Some(Self::closed(0.0, 20_000.0)),
       _ => None,
     }
+  }
+
+  /// Both bounds are inclusive.
+  pub fn contains(self, value: f64) -> bool {
+    self.low.is_none_or(|low| value >= low) && self.high.is_none_or(|high| value <= high)
+  }
+
+  /// A default that is written down must be a value the port is meant for.
+  pub(crate) fn check_default(self, default: &DefaultValue) -> syn::Result<()> {
+    let value = match default.literal {
+      LiteralValue::Float(value) => value,
+      LiteralValue::Integer(value) => value as f64,
+      LiteralValue::Bool(_) => return Ok(()),
+    };
+    if self.contains(value) {
+      return Ok(());
+    }
+    let message = format!("the default {value} is outside the range {self} of the port");
+    Err(syn::Error::new_spanned(&default.expression, message))
   }
 
   /// `[low, high]`, as manifests write it.
@@ -53,5 +75,19 @@ impl PortRange {
 
   fn closed(low: f64, high: f64) -> Self {
     Self { low: Some(low), high: Some(high) }
+  }
+}
+
+/// As a unit declares it: `0..=1`, `0..` or `..=1`.
+impl fmt::Display for PortRange {
+  fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+    if let Some(low) = self.low {
+      write!(formatter, "{low}")?;
+    }
+    formatter.write_str("..")?;
+    if let Some(high) = self.high {
+      write!(formatter, "={high}")?;
+    }
+    Ok(())
   }
 }

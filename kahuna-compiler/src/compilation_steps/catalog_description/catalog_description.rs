@@ -129,13 +129,13 @@ fn describe_unit(unit: &str, spec: &UnitSpec, resolved: &ResolvedLibraries) -> U
     let hint = hint(PortDirection::Input, port);
     PortDescription {
       default: hint.and_then(|hint| hint.default.clone()),
-      range: hint.and_then(|hint| hint.range),
+      range: port.range.map(|range| range.0),
       options: options(port),
       ..describe_input(port)
     }
   };
   let output = |port: &PortSpec| PortDescription {
-    range: hint(PortDirection::Output, port).and_then(|hint| hint.range),
+    range: port.range.map(|range| range.0),
     options: options(port),
     ..describe_output(port)
   };

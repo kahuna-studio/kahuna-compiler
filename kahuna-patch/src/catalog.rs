@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
 pub trait UnitCatalog {
@@ -71,6 +73,35 @@ pub struct PortSpec {
   /// Value operator inputs only: what the generated code passes when the port is unconnected.
   /// (Modules resolve their own defaults.)
   pub default: Option<f32>,
+  /// The values a numeric port is meant for. It does not decide what connects.
+  pub range: Option<ValueRange>,
+}
+
+/// `[low, high]`, both inclusive, `None` for an open side.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ValueRange(pub [Option<f64>; 2]);
+
+impl ValueRange {
+  pub fn contains(&self, value: f64) -> bool {
+    let [low, high] = self.0;
+    low.is_none_or(|low| value >= low) && high.is_none_or(|high| value <= high)
+  }
+}
+
+/// As units declare it: `0..=1`, `0..` or `..=1`.
+impl fmt::Display for ValueRange {
+  fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+    let [low, high] = self.0;
+    if let Some(low) = low {
+      write!(formatter, "{low}")?;
+    }
+    formatter.write_str("..")?;
+    if let Some(high) = high {
+      write!(formatter, "={high}")?;
+    }
+    Ok(())
+  }
 }
 
 /// How the generated code invokes `process` on a unit.
@@ -141,6 +172,7 @@ impl PortSpec {
       arity,
       min_connections: 0,
       default: None,
+      range: None,
     }
   }
 }

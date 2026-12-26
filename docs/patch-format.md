@@ -86,7 +86,9 @@ modules can be modulated.
 `"defaults": { "<port>": <number or boolean> }` gives an input without a connection a value. It replaces the default
 of the unit, and it stands in for the cable of a required input. A connection to the port wins over the value, which
 stays in the file. A number is for ports of type `f32`, `true` or `false` for `bool`. Only parameter inputs of modules
-and the inputs of value operators have defaults. Values are not checked against the [range](#ranges) of the port.
+and the inputs of value operators have defaults. A number outside the [range](#ranges) of
+its port is a [warning](#diagnostics), also while a connection wins over it: the patch compiles and plays with the value
+as written.
 
 ### Ranges
 
@@ -101,6 +103,9 @@ A patch has no ranges of its own; they come from the units. A port has the range
 | anything else, e.g. `f32`              | none         |
 
 Only the name as written counts: a library's own `type Cutoff = f32` stands for no range, so its ports declare one.
+A `default` in a unit's source must lie within the range of its port, the bounds included: otherwise the unit does not
+compile, and `kahuna-compiler manifest` rejects the library.
+
 Ranges don't decide what connects, and nothing on a cable is clamped or rescaled: a sum of audio signals can exceed 1.
 
 ## Rules the compiler checks
@@ -125,8 +130,11 @@ A patch is checked in two steps, and each reports all errors it finds: first eve
 cannot be read, then, if all can be read, the rules above. What only follows from another error is not reported: if a
 unit is unknown, for instance, the nodes that read from it are not told that their input is missing.
 
-[`kahuna-compiler analyze`](analyze.md) prints them as JSON. Each error has a `code`, a `message`, and where it applies the `node`, the `port` of that node and the `edge` (`from`
-and `to`):
+[`kahuna-compiler analyze`](analyze.md) prints them as JSON. Each diagnostic has a `severity`, a `code`, a `message`, and where it applies the
+`node`, the `port` of that node and the `edge` (`from` and `to`):
+
+A diagnostic with the severity `error` keeps the patch from being compiled or played. One with the severity `warning`
+points at something questionable: `build` and `live` print it to stderr and go on.
 
 | Codes                                                                    | About                                         |
 |--------------------------------------------------------------------------|-----------------------------------------------|
@@ -137,6 +145,7 @@ and `to`):
 | `invalid_lanes`, `invalid_placement`, `unreadable_lanes`, `averaged_events` | Regions and merges                         |
 | `cycle`                                                                  | Nodes that feed each other                    |
 | `type_mismatch`, `missing_connection`, `too_many_connections`, `invalid_index`, `invalid_modulation` | Connections     |
+| `default_out_of_range` (warning)                                         | A value in `defaults` outside its range       |
 
 ## Changing the format
 

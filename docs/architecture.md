@@ -205,7 +205,9 @@ inputs: signals and events have no "not connected" value that `process()` could 
 **The range belongs to the port, and the type name is a shortcut for it.** `Unipolar`, `Bipolar` and `Frequency` are
 aliases of `f32` whose names stand for a range; `range = ..` on a port declares another one, or one side of it.
 `kahuna-unit-syntax` resolves this once, so manifests and the catalog carry the result. Distinct newtypes were
-rejected: they would need converters between ports that only differ in the values they are meant for. See
+rejected: they would need converters between ports that only differ in the values they are meant for. A value written
+by hand is checked against the range: a unit's `default` outside it is an error of the shared parser, a value in the
+`defaults` of a patch only a warning, since nothing is clamped and the patch still says what was meant. See
 [patch format](patch-format.md#ranges).
 
 **A port can carry any value type that may travel through a cable.** `Signal<T>`, `Parameter<T>` and `Event<T>` take
@@ -285,9 +287,9 @@ oscillator needs no cable for a fixed frequency. A connection to the port wins; 
 applies again when the cable is removed. Only `Parameter` inputs of modules and the inputs of value operators have
 defaults, with the value type `f32` (a number) or `bool`; an input with several connections, a signal input, an
 event input, any input of a converter, a region or an interface, a port or node that does not exist and a value of
-the wrong type are errors that name the key. A value is not checked against the `range`
-of its port. The section has the shape that a preset of the same ports needs later, and the values are
-what automation overrides at run time.
+the wrong type are errors that name the key. A number outside the `range`
+of its port is a warning, not an error. The section has the shape that a preset of the same ports needs later, and the
+values are what automation overrides at run time.
 
 **An edge with an `amount` modulates a port.** `{ "from": "lfo_0.out", "to": "filter_0.low_pass_cutoff", "amount": 600 }`
 does not feed the port; it adds `amount` times the value of the source to it, in the unit of the port (Hz for a

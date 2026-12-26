@@ -1,13 +1,11 @@
-use kahuna_patch::analysis::{analyze, rust_name, AnalyzedNode, AnalyzedPatch, Behavior, BufferRef, Connection, Constant, Domain, MergeMode, ResolvedInput};
-use kahuna_patch::catalog::{Arity, CallStyle, UnitCatalog, UnitSpec, ValueKind};
+use kahuna_patch::analysis::{rust_name, AnalyzedNode, AnalyzedPatch, Behavior, BufferRef, Connection, Constant, Domain, MergeMode, ResolvedInput};
+use kahuna_patch::catalog::{Arity, CallStyle, UnitSpec, ValueKind};
 use eyre::{bail, ensure, eyre, Result, WrapErr};
 use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote};
-use kahuna_patch::patch_graph::PatchGraph;
 
-pub fn generate_patch_source(graph: &PatchGraph, catalog: &dyn UnitCatalog) -> Result<String> {
-  let patch = analyze(graph, catalog)?;
-  let tokens = emit_file(&patch)?;
+pub fn generate_patch_source(patch: &AnalyzedPatch) -> Result<String> {
+  let tokens = emit_file(patch)?;
   let file = syn::parse2::<syn::File>(tokens).wrap_err("generated tokens are not valid Rust")?;
   Ok(prettyplease::unparse(&file))
 }
@@ -807,6 +805,8 @@ fn parse_path(path: &str) -> Result<syn::Path> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use kahuna_patch::analysis::analyze;
+  use kahuna_patch::catalog::UnitCatalog;
   use crate::compilation_steps::library_resolver::library_resolver::test_support::std_catalog;
   use kahuna_patch::catalog::{PortSpec, StaticCatalog, ValueType};
   use kahuna_patch::patch_graph::PatchGraph;
@@ -859,6 +859,11 @@ mod tests {
   ]
 }
 "#;
+
+  /// Analysis and generation in one, as the pipeline runs them.
+  fn generate_patch_source(graph: &PatchGraph, catalog: &dyn UnitCatalog) -> Result<String> {
+    super::generate_patch_source(&analyze(graph, catalog)?)
+  }
 
   /// Every lane of a poly region has a unison region of three oscillators, detuned by their position.
   const NESTED_PATCH: &str = r#"
@@ -1465,7 +1470,7 @@ mod tests {
   }
 
   fn port(name: &str, kind: ValueKind, value_type: ValueType, arity: Arity) -> PortSpec {
-    PortSpec { name: name.to_string(), kind, value_type, arity, min_connections: 0, default: None }
+    PortSpec { name: name.to_string(), kind, value_type, arity, min_connections: 0, default: None, range: None }
   }
 
   fn unit(type_path: &str, call_style: CallStyle, inputs: Vec<PortSpec>, outputs: Vec<PortSpec>) -> UnitSpec {

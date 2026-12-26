@@ -78,7 +78,7 @@ enum Command {
     /// Checks a patch from stdin against the instrument and prints its errors as JSON
     ///
     /// Reads instrument.toml and, from stdin, the text of a patch.json, which need not be saved. Prints an
-    /// array of diagnostics, empty for a valid patch, and writes nothing into the instrument directory
+    /// array of diagnostics (errors and warnings), empty if there is nothing to report, and writes nothing into the instrument directory
     /// (see docs/analyze.md).
     Analyze {
         /// Directory containing instrument.toml
@@ -184,6 +184,9 @@ fn build(instrument_dir: PathBuf, output_dir: Option<PathBuf>) -> Result<()> {
 
     for warning in &report.unsupported_units {
         eprintln!("warning: {warning}");
+    }
+    for warning in &report.warnings {
+        eprintln!("{warning}");
     }
     println!("✓ Built '{}': {}", report.instrument_handle, report.artifact.display());
     println!("Run it with: {}", report.artifact.display());

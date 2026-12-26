@@ -243,6 +243,9 @@ fn parse_port(direction: Direction, field: &Field) -> syn::Result<PortConfigurat
     }
 
     let range = declared_range.or_else(|| PortRange::implied_by(&last_segment_name(&value_type)));
+    if let (Some(range), Some(default)) = (range, &default_value) {
+        range.check_default(default)?;
+    }
 
     Ok(PortConfiguration {
         direction,
@@ -484,6 +487,29 @@ mod tests {
                 None,
             ]
         );
+    }
+
+    #[test]
+    fn rejects_defaults_outside_the_range() {
+        for source in [
+            "struct Unit { #[input(default = 1.5)] a: Parameter<Unipolar> }",
+            "struct Unit { #[input(default = -0.5, range = 0.0..)] a: Parameter<f32> }",
+            "struct Unit { #[input(range = ..=1.0, default = 2)] a: Parameter<f32> }",
+            "struct Unit { #[input(default = 2.0)] a: Control }",
+        ] {
+            let input = syn::parse_str::<DeriveInput>(source).unwrap();
+            let error = parse_unit(UnitKind::Module, &input, &UnitAttributes::default()).err().expect(source);
+            assert!(error.to_string().contains("outside the range"), "{source}: {error}");
+        }
+    }
+
+    #[test]
+    fn accepts_defaults_on_the_bounds_of_the_range() {
+        let input = syn::parse_str::<DeriveInput>(
+            "struct Unit { #[input(default = 0)] a: Parameter<Unipolar>, #[input(default = 1.0)] b: Parameter<Unipolar> }",
+        )
+        .unwrap();
+        assert!(parse_unit(UnitKind::Module, &input, &UnitAttributes::default()).is_ok());
     }
 
     #[test]

@@ -24,7 +24,7 @@ use crate::compilation_steps::library_manifest_generator::library_manifest::{
   LibraryManifest, PortDirection, PortEntry, StreamType, UnitEntry, UnitKind, FORMAT_VERSION, LIBRARY_MANIFEST_FILE,
 };
 use kahuna_patch::catalog::{
-  Arity, CallStyle, PortSpec, StaticCatalog, UnitSpec, ValueKind, ValueType,
+  Arity, CallStyle, PortSpec, StaticCatalog, UnitSpec, ValueKind, ValueRange, ValueType,
 };
 
 /// The standard library: a sibling of this crate in the toolchain repository, and a dependency of
@@ -78,8 +78,6 @@ pub type EnumKey = (String, String);
 pub struct PortHint {
   /// Inputs only: what the port has while it is unconnected and the patch gives it no value.
   pub default: Option<Json>,
-  /// `[low, high]`, `None` for an open side; values outside are still valid.
-  pub range: Option<[Option<f64>; 2]>,
 }
 
 /// Writes the `Cargo.toml` of the generated project in `output_dir`, locates every library, and reads their manifests.
@@ -134,7 +132,7 @@ fn port_hints(dependencies: &[LibraryDependency], manifests: &[LibraryManifest])
     .flat_map(|(dependency, manifest)| manifest.units.iter().map(move |unit| (format!("{}/{}", dependency.key, unit.id), unit)))
     .flat_map(|(reference, unit)| {
       unit.ports.iter().map(move |port| {
-        let hint = PortHint { default: port.default.clone(), range: port.range };
+        let hint = PortHint { default: port.default.clone() };
         ((reference.clone(), port.direction, port.name.clone()), hint)
       })
     })
@@ -356,6 +354,7 @@ fn struct_unit_port_spec(port: &PortEntry, unit_rust_path: &str, extern_name: &s
     arity,
     min_connections: 0,
     default: None,
+    range: port.range.map(ValueRange),
   })
 }
 
@@ -407,6 +406,7 @@ fn operator_port_spec(port: &PortEntry, fold: bool) -> Result<PortSpec> {
     arity,
     min_connections: port.min_connections.unwrap_or(0),
     default: port.default.as_ref().and_then(|default| default.as_f64()).map(|default| default as f32),
+    range: port.range.map(ValueRange),
   })
 }
 

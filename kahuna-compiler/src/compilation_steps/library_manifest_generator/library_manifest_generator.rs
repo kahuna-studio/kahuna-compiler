@@ -646,6 +646,18 @@ mod tests {
   }
 
   #[test]
+  fn rejects_a_default_outside_the_range_of_its_port() {
+    let crate_dir = temporary_crate(
+      "default-range",
+      &[("src/lib.rs", "#[kahuna_module] pub struct Osc { #[input(default = 1.5)] level: Parameter<Unipolar>, #[output] out: Audio }")],
+    );
+
+    let error = generate_library_manifest(&crate_dir).unwrap_err();
+
+    assert!(format!("{error:#}").contains("outside the range 0..=1"), "{error:#}");
+  }
+
+  #[test]
   fn rejects_duplicate_ids() {
     let crate_dir = temporary_crate(
       "duplicates",

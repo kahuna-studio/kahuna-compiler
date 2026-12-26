@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use crate::catalog::{Arity, CallStyle, PortSpec, UnitCatalog, UnitSpec, ValueKind, ValueType};
-use crate::diagnostics::{Diagnostic, DiagnosticCode, Diagnostics};
+use crate::diagnostics::{Diagnostic, DiagnosticCode, Diagnostics, Severity};
 use crate::patch_graph::{DefaultValue, Edge, InterfaceKind, Node, PatchGraph, PlacedNode, PortRef};
 
 pub use crate::patch_graph::MergeMode;
@@ -118,6 +118,8 @@ pub struct RegionLanes {
 #[derive(Debug, Clone)]
 pub struct AnalyzedPatch {
   pub nodes: Vec<AnalyzedNode>,
+  /// What is questionable about the patch without keeping it from running.
+  pub warnings: Vec<Diagnostic>,
 }
 
 impl AnalyzedPatch {
@@ -136,6 +138,8 @@ impl AnalyzedPatch {
 }
 
 /// Validates the patch against the catalog and returns its nodes in the order they run.
+///
+/// Warnings come with the result: in `AnalyzedPatch::warnings`, or among the errors.
 ///
 /// All independent errors are reported. What only follows from an error is left out: the consumers of a
 /// node whose outputs are unknown are not checked for what that node would have given them.
@@ -163,8 +167,8 @@ pub fn analyze(graph: &PatchGraph, catalog: &dyn UnitCatalog) -> Result<Analyzed
     }
   }
 
-  if analysis.diagnostics.is_empty() {
-    Ok(AnalyzedPatch { nodes: analysis.nodes })
+  if analysis.diagnostics.iter().all(|diagnostic| diagnostic.severity == Severity::Warning) {
+    Ok(AnalyzedPatch { nodes: analysis.nodes, warnings: analysis.diagnostics })
   } else {
     Err(Diagnostics(analysis.diagnostics))
   }
@@ -218,6 +222,9 @@ impl<'a> Analysis<'a> {
     let inputs = resolve_inputs(node.id(), &input_ports, &wired, &defaults, accepts_defaults(&behavior), &mut self.diagnostics);
     let inputs_are_complete =
       self.diagnostics.len() == errors_before && wired.iter().all(|(_, source)| source.is_some());
+    if accepts_defaults(&behavior) {
+      self.diagnostics.extend(default_range_warnings(node.id(), &input_ports, &defaults));
+    }
 
     let outputs = output_ports
       .iter()
@@ -601,6 +608,24 @@ fn constant_for(node_id: &str, port: &PortSpec, value: &DefaultValue) -> Result<
       "default for '{target}' is not possible: defaults are for ports of f32 and bool, this one takes {other}"
     ))),
   }
+}
+
+/// The values in the `defaults` of the patch that lie outside the range of their port, also those a
+/// connection wins over: they are in the file and apply as soon as the cable is gone.
+fn default_range_warnings(node_id: &str, ports: &[PortSpec], defaults: &NodeDefaults) -> Vec<Diagnostic> {
+  ports
+    .iter()
+    .filter_map(|port| {
+      let range = port.range?;
+      let (_, value) = defaults.iter().find(|(name, _)| *name == port.name)?;
+      let DefaultValue::Number(number) = value else { return None };
+      if range.contains(number.as_f64()?) {
+        return None;
+      }
+      let message = format!("default '{node_id}.{}' is {number}, outside the range {range} of the port", port.name);
+      Some(Diagnostic::warning(DiagnosticCode::DefaultOutOfRange, message).at_port(node_id, &port.name))
+    })
+    .collect()
 }
 
 /// The defaults of the patch whose port belongs to the node.

@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 
 use kahuna_compiler::pipeline::{load_instrument, LoadedInstrument};
 use kahuna_patch::analysis::analyze;
-use kahuna_patch::diagnostics::{Diagnostic, DiagnosticCode};
+use kahuna_patch::diagnostics::{Diagnostic, DiagnosticCode, Severity};
 use kahuna_patch::patch_graph::PatchGraph;
 
 #[test]
@@ -110,6 +110,49 @@ fn every_unreadable_entry_is_reported_also_inside_regions() {
       (DiagnosticCode::InvalidDefault, Some("sine_0"), Some("frequency")),
     ]
   );
+}
+
+#[test]
+fn a_default_outside_the_range_of_its_port_is_a_warning_and_the_patch_stays_valid() {
+  let patch = r#"{ "nodes": [ { "id": "adsr_0", "kind": "module", "unit": "kahuna-std/adsr" } ],
+    "defaults": { "adsr_0.gate": true, "adsr_0.sustain": 1.5, "adsr_0.release": 0, "adsr_0.attack": -1 } }"#;
+
+  let warnings = analyze(&patch.parse().unwrap(), &instrument().catalog).unwrap().warnings;
+
+  assert_eq!(
+    placed(&warnings),
+    [
+      (DiagnosticCode::DefaultOutOfRange, Some("adsr_0"), Some("attack")),
+      (DiagnosticCode::DefaultOutOfRange, Some("adsr_0"), Some("sustain")),
+    ]
+  );
+  assert!(warnings.iter().all(|warning| warning.severity == Severity::Warning));
+  assert_eq!(warnings[1].message, "default 'adsr_0.sustain' is 1.5, outside the range 0..=1 of the port");
+}
+
+#[test]
+fn warnings_are_reported_along_with_errors() {
+  let patch = r#"{ "nodes": [ { "id": "adsr_0", "kind": "module", "unit": "kahuna-std/adsr" },
+      { "id": "sine_0", "kind": "module", "unit": "kahuna-std/sine" } ],
+    "defaults": { "adsr_0.sustain": 1.5 } }"#;
+
+  let severities = errors_of(patch).iter().map(|diagnostic| diagnostic.severity).collect::<Vec<_>>();
+
+  assert!(severities.contains(&Severity::Warning) && severities.contains(&Severity::Error), "{severities:?}");
+}
+
+#[test]
+fn the_examples_have_no_warnings() {
+  for example in ["aurora-veil", "event-horizon", "nebula-stack"] {
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples").join(example);
+    let output = std::env::temp_dir().join(format!("kahuna-diagnostics-{example}-{}", std::process::id()));
+    let loaded = load_instrument(&directory, &output).unwrap();
+
+    let analyzed = analyze(&loaded.graph, &loaded.catalog).unwrap();
+
+    assert_eq!(analyzed.warnings, [], "{example}");
+    let _ = std::fs::remove_dir_all(output);
+  }
 }
 
 #[test]

@@ -28,8 +28,8 @@ fn prints_units_with_ports_defaults_ranges_and_options() {
   assert_eq!(multiply["inputs"][0]["arity"], "variadic");
   assert_eq!(multiply["inputs"][0]["min_connections"], 2);
 
-  let scale = port(unit(&catalog, "kahuna-std/scale-offset"), "inputs", "scale");
-  assert_eq!(scale["range"], json!([-1.0, 1.0]));
+  let offset = port(unit(&catalog, "kahuna-std/scale-offset"), "inputs", "offset");
+  assert_eq!(offset["range"], json!([-1.0, 1.0]));
 
   let color = port(unit(&catalog, "kahuna-std/noise"), "inputs", "color");
   assert_eq!(color["options"], json!(["White", "Pink", "Brown"]));

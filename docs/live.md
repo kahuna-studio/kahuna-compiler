@@ -51,7 +51,8 @@ playing. Enter quits.
 
 Without `--watch` the host takes requests on stdin and answers on stdout, one JSON object per line. This is how the
 Studio drives it, as a child process: `kahuna-compiler live` passes its stdin and stdout on to the host and writes
-nothing to stdout itself. Cargo's output, warnings and what the runtime says about the devices go to stderr.
+nothing to stdout itself. Cargo's output, warnings (those about an applied
+patch included) and what the runtime says about the devices go to stderr.
 
 Requests:
 

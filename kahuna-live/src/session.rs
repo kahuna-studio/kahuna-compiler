@@ -23,6 +23,9 @@ impl<F: IoNodeFactory> Session<F> {
     /// On an error the engine goes on playing what it played before.
     pub fn apply(&mut self, patch: &PatchGraph) -> Result<()> {
         let analyzed = analyze(patch, &self.catalog)?;
+        for warning in &analyzed.warnings {
+            eprintln!("{warning}");
+        }
         self.editor.update(&analyzed)
     }
 
@@ -117,7 +120,7 @@ mod tests {
 
     fn session_on(devices: NoDevices) -> (Engine, Session<NoDevices>) {
         let env = ModuleEnv { sample_rate: 48_000, max_buffer_size: 64 };
-        let empty = AnalyzedPatch { nodes: Vec::new() };
+        let empty = AnalyzedPatch { nodes: Vec::new(), warnings: Vec::new() };
         let (engine, editor) = Engine::editable(&empty, UnitRegistry::new([]), env, devices.clone()).unwrap();
         (engine, Session::new(StaticCatalog::new([]), editor))
     }
