@@ -17,6 +17,7 @@ use semver::Version;
 use crate::compilation_steps::library_resolver::library_resolver::{resolve_libraries, ResolvedLibraries};
 use crate::compilation_steps::patch_code_generator::patch_code_generator::generate_patch_source;
 use kahuna_patch::analysis::analyze;
+use kahuna_patch::ranges::PortRanges;
 use kahuna_patch::catalog::StaticCatalog;
 use kahuna_patch::diagnostics::{Diagnostic, Diagnostics};
 use kahuna_patch::patch_graph::PatchGraph;
@@ -67,20 +68,30 @@ pub fn describe_catalog(instrument_dir: &Path, output_dir: &Path) -> Result<Cata
   Ok(describe_libraries(&resolved))
 }
 
-/// Checks `patch`, the text of a `patch.json`, against the units of the instrument, and returns everything that
-/// is wrong with it; the list of a valid patch is empty. It reads `instrument.toml` but not `patch.json` and
-/// writes nothing into the instrument directory. An error means the patch could not be checked.
-pub fn analyze_patch(instrument_dir: &Path, patch: &str) -> Result<Diagnostics> {
+/// What `analyze` finds out about a patch.
+#[derive(Debug, serde::Serialize)]
+pub struct AnalysisReport {
+  /// Everything that is wrong or questionable about the patch; empty for a patch with nothing to report.
+  pub diagnostics: Diagnostics,
+  /// The values that can arrive at the ports; empty for a patch with errors.
+  pub ranges: PortRanges,
+}
+
+/// Checks `patch`, the text of a `patch.json`, against the units of the instrument, and derives the ranges of
+/// its ports. It reads `instrument.toml` but not `patch.json` and writes nothing into the instrument
+/// directory. An error means the patch could not be checked.
+pub fn analyze_patch(instrument_dir: &Path, patch: &str) -> Result<AnalysisReport> {
+  let without_ranges = |diagnostics| AnalysisReport { diagnostics, ranges: PortRanges::default() };
   let metadata = read_metadata(instrument_dir)?;
   let graph = match patch.parse::<PatchGraph>() {
     Ok(graph) => graph,
-    Err(diagnostics) => return Ok(diagnostics),
+    Err(diagnostics) => return Ok(without_ranges(diagnostics)),
   };
   let scratch = ScratchDir::new("analyze");
   let resolved = resolve_libraries(&metadata, &scratch.path)?;
   Ok(match analyze(&graph, &resolved.catalog) {
-    Ok(analyzed) => Diagnostics(analyzed.warnings),
-    Err(diagnostics) => diagnostics,
+    Ok(analyzed) => AnalysisReport { diagnostics: Diagnostics(analyzed.warnings), ranges: analyzed.ranges },
+    Err(diagnostics) => without_ranges(diagnostics),
   })
 }
 

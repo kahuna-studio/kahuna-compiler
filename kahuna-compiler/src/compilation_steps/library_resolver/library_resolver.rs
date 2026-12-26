@@ -354,8 +354,13 @@ fn struct_unit_port_spec(port: &PortEntry, unit_rust_path: &str, extern_name: &s
     arity,
     min_connections: 0,
     default: None,
+    unit_default: numeric_default(port),
     range: port.range.map(ValueRange),
   })
+}
+
+fn numeric_default(port: &PortEntry) -> Option<f32> {
+  port.default.as_ref().and_then(|default| default.as_f64()).map(|default| default as f32)
 }
 
 /// The manifest is a file that can be edited, and the generator writes this path into Rust code unchecked.
@@ -405,7 +410,8 @@ fn operator_port_spec(port: &PortEntry, fold: bool) -> Result<PortSpec> {
     value_type: ValueType::f32(),
     arity,
     min_connections: port.min_connections.unwrap_or(0),
-    default: port.default.as_ref().and_then(|default| default.as_f64()).map(|default| default as f32),
+    default: numeric_default(port),
+    unit_default: None,
     range: port.range.map(ValueRange),
   })
 }

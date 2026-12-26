@@ -5,6 +5,7 @@ use std::sync::OnceLock;
 
 use kahuna_compiler::pipeline::{load_instrument, LoadedInstrument};
 use kahuna_patch::analysis::analyze;
+use kahuna_patch::catalog::ValueRange;
 use kahuna_patch::diagnostics::{Diagnostic, DiagnosticCode, Severity};
 use kahuna_patch::patch_graph::PatchGraph;
 
@@ -139,6 +140,75 @@ fn warnings_are_reported_along_with_errors() {
   let severities = errors_of(patch).iter().map(|diagnostic| diagnostic.severity).collect::<Vec<_>>();
 
   assert!(severities.contains(&Severity::Warning) && severities.contains(&Severity::Error), "{severities:?}");
+}
+
+#[test]
+fn a_modulation_sweeps_the_port_from_its_start_value() {
+  let patch = r#"{ "nodes": [
+      { "id": "lfo_0", "kind": "module", "unit": "kahuna-std/sine" },
+      { "id": "adsr_0", "kind": "module", "unit": "kahuna-std/adsr" }
+    ], "edges": [
+      { "from": "lfo_0.out", "to": "adsr_0.sustain", "amount": 0.2 },
+      { "from": "lfo_0.out", "to": "adsr_0.sustain", "amount": -0.1 }
+    ], "defaults": { "lfo_0.frequency": 2, "adsr_0.gate": true, "adsr_0.sustain": 0.7 } }"#;
+
+  let analyzed = analyze(&patch.parse().unwrap(), &instrument().catalog).unwrap();
+
+  assert_eq!(analyzed.ranges.outputs["lfo_0.out"], range(-1.0, 1.0));
+  assert_eq!(analyzed.ranges.inputs["lfo_0.frequency"], range(2.0, 2.0));
+  assert_eq!(analyzed.ranges.inputs["adsr_0.sustain"], range(0.4, 1.0));
+  assert_eq!(analyzed.warnings, []);
+}
+
+#[test]
+fn a_sum_of_lanes_beyond_the_range_of_an_input_is_a_warning() {
+  let patch = r#"{ "nodes": [
+      { "id": "poly_0", "kind": "region", "region": "kahuna-std/poly", "lanes": 4, "nodes": [
+        { "id": "sine_0", "kind": "module", "unit": "kahuna-std/sine" },
+        { "id": "merge_0", "kind": "merge", "mode": "sum" },
+        { "id": "merge_1", "kind": "merge", "mode": "average" }
+      ] },
+      { "id": "midi_in_0", "kind": "interface", "interface": "midi_in" },
+      { "id": "audio_out_0", "kind": "interface", "interface": "audio_out" }
+    ], "edges": [
+      { "from": "midi_in_0.midi_events", "to": "poly_0.midi_events" },
+      { "from": "sine_0.out", "to": "merge_0.in" },
+      { "from": "sine_0.out", "to": "merge_1.in" },
+      { "from": "merge_0.out", "to": "audio_out_0.left" },
+      { "from": "merge_1.out", "to": "audio_out_0.right" }
+    ], "defaults": { "sine_0.frequency": 440 } }"#;
+
+  let analyzed = analyze(&patch.parse().unwrap(), &instrument().catalog).unwrap();
+
+  assert_eq!(analyzed.ranges.outputs["merge_0.out"], range(-4.0, 4.0));
+  assert_eq!(analyzed.ranges.outputs["merge_1.out"], range(-1.0, 1.0));
+  assert_eq!(placed(&analyzed.warnings), [(DiagnosticCode::RangeExceeded, Some("audio_out_0"), Some("left"))]);
+  assert_eq!(analyzed.warnings[0].message, "'audio_out_0.left' receives values in -4..=4, outside the range -1..=1 of the port");
+}
+
+#[test]
+fn what_an_operator_gives_is_unknown() {
+  let patch = r#"{ "nodes": [
+      { "id": "multiply_0", "kind": "operator", "unit": "kahuna-std/multiply" },
+      { "id": "audio_out_0", "kind": "interface", "interface": "audio_out" },
+      { "id": "audio_in_0", "kind": "interface", "interface": "audio_in" }
+    ], "edges": [
+      { "from": "audio_in_0.left", "to": "multiply_0.in[0]" },
+      { "from": "audio_in_0.right", "to": "multiply_0.in[1]" },
+      { "from": "multiply_0.out", "to": "audio_out_0.left" },
+      { "from": "multiply_0.out", "to": "audio_out_0.right" }
+    ] }"#;
+
+  let analyzed = analyze(&patch.parse().unwrap(), &instrument().catalog).unwrap();
+
+  assert_eq!(analyzed.ranges.inputs["multiply_0.in[1]"], range(-1.0, 1.0));
+  assert!(!analyzed.ranges.outputs.contains_key("multiply_0.out"));
+  assert!(!analyzed.ranges.inputs.contains_key("audio_out_0.left"));
+  assert_eq!(analyzed.warnings, []);
+}
+
+fn range(low: f64, high: f64) -> ValueRange {
+  ValueRange([Some(low), Some(high)])
 }
 
 #[test]

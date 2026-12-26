@@ -1470,7 +1470,7 @@ mod tests {
   }
 
   fn port(name: &str, kind: ValueKind, value_type: ValueType, arity: Arity) -> PortSpec {
-    PortSpec { name: name.to_string(), kind, value_type, arity, min_connections: 0, default: None, range: None }
+    PortSpec { name: name.to_string(), kind, value_type, arity, min_connections: 0, default: None, unit_default: None, range: None }
   }
 
   fn unit(type_path: &str, call_style: CallStyle, inputs: Vec<PortSpec>, outputs: Vec<PortSpec>) -> UnitSpec {

@@ -29,6 +29,19 @@ fn prints_the_errors_of_the_patch_from_stdin_with_their_place() {
 }
 
 #[test]
+fn with_ranges_it_prints_the_diagnostics_and_the_values_of_the_ports() {
+  let patch = fs::read_to_string(golden_synth().join("patch.json")).unwrap();
+  let mut compiler = Command::new(env!("CARGO_BIN_EXE_kahuna-compiler"));
+
+  let output = run(compiler.args(["analyze", "--ranges"]), &instrument("ranges", "0.1"), &patch);
+
+  assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+  let report: Value = serde_json::from_slice(&output.stdout).expect("stdout is JSON");
+  assert_eq!(report["diagnostics"], json!([]));
+  assert_eq!(report["ranges"]["outputs"]["sine_0.out"], json!([-1.0, 1.0]));
+}
+
+#[test]
 fn a_patch_that_cannot_be_read_is_a_result_too() {
   let diagnostics = diagnostics_of(&instrument("unreadable", "0.1"), "not json");
 
@@ -54,7 +67,7 @@ fn leaves_nothing_in_the_temporary_directory() {
   let temporary = instrument("temporary", "0.1").join("tmp");
   fs::create_dir_all(&temporary).unwrap();
 
-  let output = run(Command::new(env!("CARGO_BIN_EXE_kahuna-compiler")).env("TMPDIR", &temporary), &instrument("leftovers", "0.1"), r#"{ "nodes": [] }"#);
+  let output = run(Command::new(env!("CARGO_BIN_EXE_kahuna-compiler")).arg("analyze").env("TMPDIR", &temporary), &instrument("leftovers", "0.1"), r#"{ "nodes": [] }"#);
 
   assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
   assert_eq!(fs::read_dir(&temporary).unwrap().count(), 0);
@@ -76,12 +89,11 @@ fn diagnostics_of(instrument_dir: &Path, patch: &str) -> Value {
 }
 
 fn run_analyze(instrument_dir: &Path, patch: &str) -> Output {
-  run(&mut Command::new(env!("CARGO_BIN_EXE_kahuna-compiler")), instrument_dir, patch)
+  run(Command::new(env!("CARGO_BIN_EXE_kahuna-compiler")).arg("analyze"), instrument_dir, patch)
 }
 
 fn run(compiler: &mut Command, instrument_dir: &Path, patch: &str) -> Output {
   let mut child = compiler
-    .arg("analyze")
     .arg(instrument_dir)
     .stdin(Stdio::piped())
     .stdout(Stdio::piped())

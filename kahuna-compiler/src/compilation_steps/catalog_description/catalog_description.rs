@@ -157,15 +157,9 @@ fn describe_interface(interface: InterfaceKind) -> InterfaceDescription {
   let (inputs, outputs) = interface_ports(interface);
   InterfaceDescription {
     interface,
-    inputs: inputs.iter().map(describe_input).map(with_audio_range).collect(),
-    outputs: outputs.iter().map(describe_output).map(with_audio_range).collect(),
+    inputs: inputs.iter().map(|port| PortDescription { range: port.range.map(|range| range.0), ..describe_input(port) }).collect(),
+    outputs: outputs.iter().map(|port| PortDescription { range: port.range.map(|range| range.0), ..describe_output(port) }).collect(),
   }
-}
-
-/// The signals of the interfaces are audio, which no unit source declares.
-fn with_audio_range(port: PortDescription) -> PortDescription {
-  let range = (port.kind == Some(PortKind::Signal)).then(|| PortRange::implied_by("Bipolar")).flatten();
-  PortDescription { range: range.map(PortRange::bounds), ..port }
 }
 
 fn describe_merge() -> MergeDescription {

@@ -83,6 +83,10 @@ enum Command {
     Analyze {
         /// Directory containing instrument.toml
         instrument_dir: PathBuf,
+
+        /// Print an object with the diagnostics and the values that can arrive at each port
+        #[arg(long)]
+        ranges: bool,
     },
     /// Checks an instrument and checks it again whenever its files change
     Watch {
@@ -162,7 +166,7 @@ fn run_command(command: Command) -> Result<()> {
         Command::Build { instrument_dir, output_dir } => build(instrument_dir, output_dir),
         Command::Live { instrument_dir, watch, output_dir, devices } => live(instrument_dir, watch, output_dir, devices),
         Command::Catalog { instrument_dir, output_dir } => catalog(instrument_dir, output_dir),
-        Command::Analyze { instrument_dir } => analyze(instrument_dir),
+        Command::Analyze { instrument_dir, ranges } => analyze(instrument_dir, ranges),
         Command::Watch { instrument_dir } => compile_and_watch(instrument_dir),
         Command::Schema => {
             println!("{}", serde_json::to_string_pretty(&patch_schema())?);
@@ -204,12 +208,13 @@ fn catalog(instrument_dir: PathBuf, output_dir: Option<PathBuf>) -> Result<()> {
 }
 
 /// A patch with errors is a successful analysis: the exit status tells whether it could be checked.
-fn analyze(instrument_dir: PathBuf) -> Result<()> {
+fn analyze(instrument_dir: PathBuf, ranges: bool) -> Result<()> {
     let instrument_dir = resolve_base_dir(instrument_dir)?;
     let patch = io::read_to_string(io::stdin()).wrap_err("Cannot read the patch from stdin")?;
 
-    let diagnostics = analyze_patch(&instrument_dir, &patch)?;
-    println!("{}", serde_json::to_string_pretty(&diagnostics)?);
+    let report = analyze_patch(&instrument_dir, &patch)?;
+    let output = if ranges { serde_json::to_string_pretty(&report)? } else { serde_json::to_string_pretty(&report.diagnostics)? };
+    println!("{output}");
     Ok(())
 }
 

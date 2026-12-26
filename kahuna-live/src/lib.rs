@@ -73,7 +73,7 @@ fn start_instrument(
     let mut started = None;
     let instrument = kahuna_runtime::start(devices, MAX_BUFFER_SIZE, |sample_rate, max_buffer_size, factory| {
         let env = ModuleEnv { sample_rate, max_buffer_size };
-        let empty = AnalyzedPatch { nodes: Vec::new(), warnings: Vec::new() };
+        let empty = AnalyzedPatch { nodes: Vec::new(), warnings: Vec::new(), ranges: Default::default() };
         let (engine, editor) =
             Engine::editable(&empty, registry, env, factory.clone()).expect("an empty patch needs no units");
         started = Some((editor, sample_rate));

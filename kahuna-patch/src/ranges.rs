@@ -1,0 +1,194 @@
+//! Which values can arrive at the ports of a patch, derived from the ranges of the units, the cables, the
+//! modulations and the values of unconnected ports. Nothing here changes what runs: a range is what a patch
+//! is expected to do, and no value is clamped to it.
+
+use std::collections::{BTreeMap, HashMap};
+
+use serde::Serialize;
+
+use crate::analysis::{interface_ports, AnalyzedNode, Behavior, BufferRef, Constant, MergeMode, ResolvedInput};
+use crate::catalog::ValueRange;
+use crate::diagnostics::{Diagnostic, DiagnosticCode};
+use crate::patch_graph::InterfaceKind;
+
+/// The values that can arrive at the ports of a patch, by port: `filter_0.cutoff`, and `mult_0.in[1]` for one
+/// connection of an input that takes several. A port whose values are unknown is missing.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct PortRanges {
+  pub inputs: BTreeMap<String, ValueRange>,
+  pub outputs: BTreeMap<String, ValueRange>,
+}
+
+/// The ranges of all ports of `nodes`, which are in the order they run.
+pub fn derive_ranges(nodes: &[AnalyzedNode]) -> PortRanges {
+  let region_lanes = region_lanes(nodes);
+  let mut ranges = PortRanges::default();
+  for node in nodes {
+    for input in &node.inputs {
+      ranges.inputs.extend(input_ranges(&node.id, input, &ranges.outputs));
+    }
+    let outputs = output_ranges(node, &region_lanes, &ranges.outputs);
+    ranges.outputs.extend(outputs);
+  }
+  ranges
+}
+
+/// A warning for every input that is fed or modulated beyond its range. A value in the `defaults` of the
+/// patch is left out: it has its own warning.
+pub fn range_warnings(nodes: &[AnalyzedNode], ranges: &PortRanges) -> Vec<Diagnostic> {
+  nodes
+    .iter()
+    .flat_map(|node| node.inputs.iter().map(move |input| (node, input)))
+    .flat_map(|(node, input)| input_warnings(&node.id, input, ranges))
+    .collect()
+}
+
+fn input_warnings(node_id: &str, input: &ResolvedInput, ranges: &PortRanges) -> Vec<Diagnostic> {
+  let Some(expected) = input.port.range else { return Vec::new() };
+  if input.connections.is_empty() && input.modulations.is_empty() {
+    return Vec::new();
+  }
+  input_keys(node_id, input)
+    .into_iter()
+    .filter_map(|key| {
+      let arriving = *ranges.inputs.get(&key)?;
+      if encloses(expected, arriving) {
+        return None;
+      }
+      let message = format!("'{key}' receives values in {arriving}, outside the range {expected} of the port");
+      Some(Diagnostic::warning(DiagnosticCode::RangeExceeded, message).at_port(node_id, &input.port.name))
+    })
+    .collect()
+}
+
+/// The keys of an input in `PortRanges::inputs`: one per indexed connection, else one for the port.
+fn input_keys(node_id: &str, input: &ResolvedInput) -> Vec<String> {
+  let port = format!("{node_id}.{}", input.port.name);
+  let indexed = input
+    .connections
+    .iter()
+    .filter_map(|connection| connection.index.map(|index| format!("{port}[{index}]")))
+    .collect::<Vec<_>>();
+  if indexed.is_empty() { vec![port] } else { indexed }
+}
+
+fn input_ranges(node_id: &str, input: &ResolvedInput, outputs: &BTreeMap<String, ValueRange>) -> Vec<(String, ValueRange)> {
+  let port = format!("{node_id}.{}", input.port.name);
+  if input.connections.iter().any(|connection| connection.index.is_some()) {
+    return input
+      .connections
+      .iter()
+      .filter_map(|connection| {
+        let range = source_range(&connection.source, outputs)?;
+        Some((format!("{port}[{}]", connection.index?), range))
+      })
+      .collect();
+  }
+
+  let start = match input.connections.first() {
+    Some(connection) => source_range(&connection.source, outputs),
+    None => default_range(input),
+  };
+  let modulated = input.modulations.iter().try_fold(start, |sum, modulation| {
+    let swept = scale(source_range(&modulation.source, outputs)?, shortest(modulation.amount));
+    Some(sum.map(|sum| add(sum, swept)))
+  });
+  modulated.flatten().map(|range| (port, rounded(range))).into_iter().collect()
+}
+
+/// A merge gives what its lanes give; every other node what its ports declare.
+fn output_ranges(
+  node: &AnalyzedNode,
+  region_lanes: &HashMap<&str, usize>,
+  outputs: &BTreeMap<String, ValueRange>,
+) -> Vec<(String, ValueRange)> {
+  node
+    .outputs
+    .iter()
+    .filter_map(|buffer| {
+      let range = match &node.behavior {
+        Behavior::Merge { mode } => merged_range(*mode, node, region_lanes, outputs),
+        Behavior::AudioIn => {
+          let (_, ports) = interface_ports(InterfaceKind::AudioIn);
+          ports.into_iter().find(|port| port.name == buffer.port_name)?.range
+        }
+        Behavior::MidiIn | Behavior::MidiOut | Behavior::AudioOut => None,
+        Behavior::Region { spec, .. } | Behavior::Unit { spec } => {
+          spec.outputs.iter().find(|port| port.name == buffer.port_name)?.range
+        }
+      }?;
+      Some((key_of(buffer), range))
+    })
+    .collect()
+}
+
+fn merged_range(
+  mode: MergeMode,
+  merge: &AnalyzedNode,
+  region_lanes: &HashMap<&str, usize>,
+  outputs: &BTreeMap<String, ValueRange>,
+) -> Option<ValueRange> {
+  let source = &merge.inputs.first()?.connections.first()?.source;
+  let range = source_range(source, outputs)?;
+  match mode {
+    MergeMode::Average => Some(range),
+    MergeMode::Sum => {
+      let lanes = *region_lanes.get(source.domain.innermost_region()?)?;
+      Some(rounded(scale(range, lanes as f64)))
+    }
+  }
+}
+
+/// The single value of an input without a cable: from the patch, else from the unit.
+fn default_range(input: &ResolvedInput) -> Option<ValueRange> {
+  let value = match input.default {
+    Some(Constant::Number(value)) => value,
+    Some(Constant::Bool(_)) => return None,
+    None => input.port.unit_default?,
+  };
+  let value = shortest(value);
+  Some(ValueRange([Some(value), Some(value)]))
+}
+
+fn source_range(source: &BufferRef, outputs: &BTreeMap<String, ValueRange>) -> Option<ValueRange> {
+  outputs.get(&key_of(source)).copied()
+}
+
+fn key_of(buffer: &BufferRef) -> String {
+  format!("{}.{}", buffer.node_id, buffer.port_name)
+}
+
+fn region_lanes(nodes: &[AnalyzedNode]) -> HashMap<&str, usize> {
+  nodes
+    .iter()
+    .filter_map(|node| match &node.behavior {
+      Behavior::Region { lanes, .. } => Some((node.id.as_str(), *lanes)),
+      _ => None,
+    })
+    .collect()
+}
+
+/// An open side stays open; a negative factor swaps the sides.
+fn scale(ValueRange([low, high]): ValueRange, factor: f64) -> ValueRange {
+  let [low, high] = [low, high].map(|side| side.map(|side| side * factor));
+  ValueRange(if factor < 0.0 { [high, low] } else { [low, high] })
+}
+
+fn add(ValueRange([low, high]): ValueRange, ValueRange([other_low, other_high]): ValueRange) -> ValueRange {
+  ValueRange([low.zip(other_low).map(|(a, b)| a + b), high.zip(other_high).map(|(a, b)| a + b)])
+}
+
+fn encloses(ValueRange([low, high]): ValueRange, ValueRange([other_low, other_high]): ValueRange) -> bool {
+  low.is_none_or(|low| other_low.is_some_and(|other| other >= low))
+    && high.is_none_or(|high| other_high.is_some_and(|other| other <= high))
+}
+
+/// Cables carry `f32`: rounding to it keeps `0.1 + 0.2` from ending up beside `0.3`.
+fn rounded(ValueRange(sides): ValueRange) -> ValueRange {
+  ValueRange(sides.map(|side| side.map(|side| shortest(side as f32))))
+}
+
+/// The `f64` that is written like the `f32`: `0.1`, not `0.10000000149011612`.
+fn shortest(value: f32) -> f64 {
+  value.to_string().parse().unwrap_or_else(|_| f64::from(value))
+}

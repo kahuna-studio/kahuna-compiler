@@ -106,7 +106,28 @@ Only the name as written counts: a library's own `type Cutoff = f32` stands for 
 A `default` in a unit's source must lie within the range of its port, the bounds included: otherwise the unit does not
 compile, and `kahuna-compiler manifest` rejects the library.
 
+The signals of `audio_in` and `audio_out` have the range -1 to 1.
+
 Ranges don't decide what connects, and nothing on a cable is clamped or rescaled: a sum of audio signals can exceed 1.
+
+### Derived ranges
+
+From the ranges of the units, the analysis derives which values can arrive at each port of a patch:
+
+| Port                                  | Values                                                                |
+|---------------------------------------|-----------------------------------------------------------------------|
+| Output of a unit or of `audio_in`     | the range of the port                                                 |
+| Output of a merge with `average`      | those of its input                                                    |
+| Output of a merge with `sum`          | those of its input times the lanes of its region                      |
+| Input with a cable                    | those of the source                                                   |
+| Input without a cable                 | the one value in `defaults`, else the default of the unit             |
+| Modulated input                       | the start value plus, for every modulation, `amount` times the source |
+
+An open side stays open, and a negative `amount` swaps the sides of the source. The values of a port are unknown if
+its unit declares no range for it, as for most operators, and so is everything derived from them: a modulated input
+whose start value or one of whose sources is unknown, or a merge of unknown values.
+
+An input that is fed or modulated beyond its range is a [warning](#diagnostics). Unknown values are not.
 
 ## Rules the compiler checks
 
@@ -146,6 +167,7 @@ points at something questionable: `build` and `live` print it to stderr and go o
 | `cycle`                                                                  | Nodes that feed each other                    |
 | `type_mismatch`, `missing_connection`, `too_many_connections`, `invalid_index`, `invalid_modulation` | Connections     |
 | `default_out_of_range` (warning)                                         | A value in `defaults` outside its range       |
+| `range_exceeded` (warning)                                               | A cable or modulation beyond an input’s range |
 
 ## Changing the format
 

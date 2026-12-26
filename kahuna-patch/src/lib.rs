@@ -7,3 +7,4 @@ pub mod catalog;
 pub mod diagnostics;
 pub mod instrument;
 pub mod patch_graph;
+pub mod ranges;

@@ -73,6 +73,8 @@ pub struct PortSpec {
   /// Value operator inputs only: what the generated code passes when the port is unconnected.
   /// (Modules resolve their own defaults.)
   pub default: Option<f32>,
+  /// Numeric inputs of modules only: the default the unit resolves itself, to derive the ranges of a patch.
+  pub unit_default: Option<f32>,
   /// The values a numeric port is meant for. It does not decide what connects.
   pub range: Option<ValueRange>,
 }
@@ -172,6 +174,7 @@ impl PortSpec {
       arity,
       min_connections: 0,
       default: None,
+      unit_default: None,
       range: None,
     }
   }

@@ -1,7 +1,8 @@
 use std::collections::{HashMap, HashSet};
-use crate::catalog::{Arity, CallStyle, PortSpec, UnitCatalog, UnitSpec, ValueKind, ValueType};
+use crate::catalog::{Arity, CallStyle, PortSpec, UnitCatalog, UnitSpec, ValueKind, ValueRange, ValueType};
 use crate::diagnostics::{Diagnostic, DiagnosticCode, Diagnostics, Severity};
 use crate::patch_graph::{DefaultValue, Edge, InterfaceKind, Node, PatchGraph, PlacedNode, PortRef};
+use crate::ranges::{derive_ranges, range_warnings, PortRanges};
 
 pub use crate::patch_graph::MergeMode;
 
@@ -120,6 +121,8 @@ pub struct AnalyzedPatch {
   pub nodes: Vec<AnalyzedNode>,
   /// What is questionable about the patch without keeping it from running.
   pub warnings: Vec<Diagnostic>,
+  /// The values that can arrive at the ports.
+  pub ranges: PortRanges,
 }
 
 impl AnalyzedPatch {
@@ -168,7 +171,9 @@ pub fn analyze(graph: &PatchGraph, catalog: &dyn UnitCatalog) -> Result<Analyzed
   }
 
   if analysis.diagnostics.iter().all(|diagnostic| diagnostic.severity == Severity::Warning) {
-    Ok(AnalyzedPatch { nodes: analysis.nodes, warnings: analysis.diagnostics })
+    let ranges = derive_ranges(&analysis.nodes);
+    let warnings = [analysis.diagnostics, range_warnings(&analysis.nodes, &ranges)].concat();
+    Ok(AnalyzedPatch { nodes: analysis.nodes, warnings, ranges })
   } else {
     Err(Diagnostics(analysis.diagnostics))
   }
@@ -348,7 +353,10 @@ fn unit_kind_name(call_style: &CallStyle) -> &'static str {
 /// The input and output ports of an `interface` node.
 pub fn interface_ports(interface: InterfaceKind) -> (Vec<PortSpec>, Vec<PortSpec>) {
   let midi = || vec![PortSpec::required("midi_events", ValueKind::Events, ValueType::midi_event())];
-  let stereo = || ["left", "right"].map(|channel| PortSpec::required(channel, ValueKind::Signal, ValueType::f32())).to_vec();
+  // audio, which no unit source declares
+  let audio = ValueRange([Some(-1.0), Some(1.0)]);
+  let channel = |name| PortSpec { range: Some(audio), ..PortSpec::required(name, ValueKind::Signal, ValueType::f32()) };
+  let stereo = || ["left", "right"].map(channel).to_vec();
   match interface {
     InterfaceKind::MidiIn => (vec![], midi()),
     InterfaceKind::MidiOut => (midi(), vec![]),

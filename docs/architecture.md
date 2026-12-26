@@ -138,7 +138,9 @@ come from the library manifests, the port rules from `kahuna-patch`. See [catalo
 
 `kahuna-compiler analyze` takes a patch on stdin, resolves the libraries in a temporary project and prints the
 `Diagnostics` of parsing and analysis. Editors get the rules of the compiler this way instead of having their
-own. See [analyze](analyze.md).
+own. With `--ranges` the command also prints which values can arrive at each port, so an editor draws the sweep of a
+modulated knob without repeating the rules. It is an option because the plain output is an array, which the Studio
+reads. See [analyze](analyze.md).
 
 ## Playing an instrument while patching it
 
@@ -207,7 +209,9 @@ aliases of `f32` whose names stand for a range; `range = ..` on a port declares 
 `kahuna-unit-syntax` resolves this once, so manifests and the catalog carry the result. Distinct newtypes were
 rejected: they would need converters between ports that only differ in the values they are meant for. A value written
 by hand is checked against the range: a unit's `default` outside it is an error of the shared parser, a value in the
-`defaults` of a patch only a warning, since nothing is clamped and the patch still says what was meant. See
+`defaults` of a patch only a warning, since nothing is clamped and the patch still says what was meant. What arrives
+over cables and modulations is derived by the analysis (`kahuna-patch/src/ranges.rs`) and is a warning too, for every
+input with a range. A value that is unknown, as after an operator, raises none, or every `multiply` would. See
 [patch format](patch-format.md#ranges).
 
 **A port can carry any value type that may travel through a cable.** `Signal<T>`, `Parameter<T>` and `Event<T>` take
@@ -301,7 +305,7 @@ signal is the one at the start of the block, so the port is modulated at block r
 is about 5 ms, and the filter interpolates its coefficients across the block). This is also how a signal reaches a
 parameter input, which a plain edge cannot do. Only `f32` parameter inputs of modules can be modulated; a value
 operator takes signals directly, and an input of another type or an input without a start value is an error that names
-the port. `defaults` do not need a cable to be modulated, and the amount is not checked against the `range` of the port.
+the port. `defaults` do not need a cable to be modulated, and a sweep beyond the `range` of the port is a warning.
 
 **An enum is the simplest custom type.** A plain enum marked `#[kahuna_enum]` is the value type of parameter ports,
 e.g. `Parameter<Option<NoiseColor>>` on the `noise` unit. The macro adds `Debug`, `Clone`, `Copy`, `PartialEq`, `Eq`

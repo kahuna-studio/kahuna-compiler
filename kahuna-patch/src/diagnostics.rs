@@ -66,6 +66,7 @@ pub enum DiagnosticCode {
     InvalidModulation,
     AveragedEvents,
     DefaultOutOfRange,
+    RangeExceeded,
 }
 
 impl Diagnostic {

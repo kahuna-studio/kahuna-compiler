@@ -120,7 +120,7 @@ mod tests {
 
     fn session_on(devices: NoDevices) -> (Engine, Session<NoDevices>) {
         let env = ModuleEnv { sample_rate: 48_000, max_buffer_size: 64 };
-        let empty = AnalyzedPatch { nodes: Vec::new(), warnings: Vec::new() };
+        let empty = AnalyzedPatch { nodes: Vec::new(), warnings: Vec::new(), ranges: Default::default() };
         let (engine, editor) = Engine::editable(&empty, UnitRegistry::new([]), env, devices.clone()).unwrap();
         (engine, Session::new(StaticCatalog::new([]), editor))
     }
