@@ -64,6 +64,9 @@ pub struct PortDescription {
   /// Absent for the ports of a merge, which take the type of what is connected.
   #[serde(skip_serializing_if = "Option::is_none")]
   pub value_type: Option<String>,
+  /// Ports of an enum type only: its variants in source order.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub options: Option<Vec<String>>,
   /// Inputs only.
   #[serde(skip_serializing_if = "Option::is_none")]
   pub arity: Option<PortArity>,
@@ -115,14 +118,18 @@ pub fn describe_libraries(resolved: &ResolvedLibraries) -> CatalogDescription {
 }
 
 fn describe_unit(unit: &str, spec: &UnitSpec, resolved: &ResolvedLibraries) -> UnitDescription {
+  let library = unit.split_once('/').map_or(unit, |(library, _)| library);
+  let options = |port: &PortSpec| resolved.enum_options.get(&(library.to_string(), port.value_type.name.clone())).cloned();
   let input = |port: &PortSpec| {
     let hint = resolved.port_hints.get(&(unit.to_string(), port.name.clone()));
     PortDescription {
       default: hint.and_then(|hint| hint.default.clone()),
       range: hint.and_then(|hint| hint.range),
+      options: options(port),
       ..describe_input(port)
     }
   };
+  let output = |port: &PortSpec| PortDescription { options: options(port), ..describe_output(port) };
   UnitDescription {
     unit: unit.to_string(),
     kind: match spec.call_style {
@@ -133,7 +140,7 @@ fn describe_unit(unit: &str, spec: &UnitSpec, resolved: &ResolvedLibraries) -> U
     },
     short_name: spec.short_name.clone(),
     inputs: spec.inputs.iter().map(input).collect(),
-    outputs: spec.outputs.iter().map(describe_output).collect(),
+    outputs: spec.outputs.iter().map(output).collect(),
   }
 }
 
@@ -184,6 +191,7 @@ fn untyped_port(name: &str) -> PortDescription {
     name: name.to_string(),
     kind: None,
     value_type: None,
+    options: None,
     arity: None,
     min_connections: None,
     default: None,

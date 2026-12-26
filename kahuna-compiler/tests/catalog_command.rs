@@ -7,7 +7,7 @@ use std::process::{Command, Output};
 use serde_json::{json, Value};
 
 #[test]
-fn prints_units_with_ports_defaults_and_ranges() {
+fn prints_units_with_ports_defaults_ranges_and_options() {
   let catalog = catalog_of(&instrument("units", "0.1"));
 
   let adsr = unit(&catalog, "kahuna-std/adsr");
@@ -26,6 +26,9 @@ fn prints_units_with_ports_defaults_and_ranges() {
 
   let scale = port(unit(&catalog, "kahuna-std/scale-offset"), "inputs", "scale");
   assert_eq!(scale["range"], json!([-1.0, 1.0]));
+
+  let color = port(unit(&catalog, "kahuna-std/noise"), "inputs", "color");
+  assert_eq!(color["options"], json!(["White", "Pink", "Brown"]));
 
   assert_eq!(unit(&catalog, "kahuna-std/poly")["kind"], "region");
   assert_eq!(unit(&catalog, "kahuna-std/to-freq")["kind"], "converter");

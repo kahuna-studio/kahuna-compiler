@@ -63,10 +63,15 @@ pub struct ResolvedLibraries {
   pub dependencies: Vec<CargoDependency>,
   /// What the manifests declare about input ports for editors; patch analysis does not need it.
   pub port_hints: HashMap<PortKey, PortHint>,
+  /// The variants of the libraries' enums, for editors.
+  pub enum_options: HashMap<EnumKey, Vec<String>>,
 }
 
 /// A unit as patches refer to it, and the name of one of its input ports.
 pub type PortKey = (String, String);
+
+/// A library, and the name of one of its enums as ports write it as their value type.
+pub type EnumKey = (String, String);
 
 /// What an editor shows for an input port.
 #[derive(Debug, Clone, PartialEq)]
@@ -111,9 +116,11 @@ pub fn resolve_libraries(metadata: &InstrumentMetadata, output_dir: &Path) -> Re
   }
 
   let port_hints = port_hints(&dependencies, &manifests);
+  let enum_options = enum_options(&dependencies, &manifests);
 
   Ok(ResolvedLibraries {
     port_hints,
+    enum_options,
     catalog: StaticCatalog::new(entries),
     unsupported_units,
     dependencies: cargo_dependencies,
@@ -130,6 +137,16 @@ fn port_hints(dependencies: &[LibraryDependency], manifests: &[LibraryManifest])
         let hint = PortHint { default: port.default.clone(), range: port.range };
         ((reference.clone(), port.name.clone()), hint)
       })
+    })
+    .collect()
+}
+
+fn enum_options(dependencies: &[LibraryDependency], manifests: &[LibraryManifest]) -> HashMap<EnumKey, Vec<String>> {
+  dependencies
+    .iter()
+    .zip(manifests)
+    .flat_map(|(dependency, manifest)| {
+      manifest.enums.iter().map(move |entry| ((dependency.key.clone(), entry.name.clone()), entry.variants.clone()))
     })
     .collect()
 }

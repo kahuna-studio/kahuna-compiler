@@ -63,6 +63,7 @@ The inputs of a region are those of its opener, e.g. `midi_events` of `kahuna-st
 | `name`            | The port in a reference like `adsr_0.attack`                                        |
 | `kind`            | `event`, `signal`, `parameter`, or `number`, which takes a signal or a parameter     |
 | `value_type`      | Two ports fit when their names are equal; `Unipolar` and `Bipolar` appear as `f32`  |
+| `options`         | Ports of an enum type: the names of its variants, in the order of the source         |
 | `arity`           | Inputs only: `required`, `optional` or `variadic`                                   |
 | `min_connections` | Variadic inputs only                                                                |
 | `default`         | Inputs that declare one: the value without connection and without patch value       |
