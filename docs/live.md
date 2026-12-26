@@ -6,7 +6,8 @@ kahuna-compiler live <instrument_dir> --watch
 ```
 
 `live` generates a host for the instrument in `<instrument_dir>/.kahuna/live/`, builds it with cargo and runs it on
-the default audio output and MIDI input, and on the default audio input and MIDI output once the patch uses them. The host contains every unit of the instrument's libraries and runs the patch
+an audio output and a MIDI input, and on an audio input and a MIDI output once the patch uses them (see
+[Devices](#devices)). The host contains every unit of the instrument's libraries and runs the patch
 with the engine (`kahuna-engine`), so a changed patch needs no new build. The first build compiles all dependencies and
 takes a few minutes, later starts take seconds.
 
@@ -15,6 +16,23 @@ patch without errors.
 
 Nodes that stay keep their instances: a held note goes on sounding and an envelope stays where it is. What counts as
 the same node is described in [architecture.md](architecture.md#changing-the-patch-while-it-plays).
+
+## Devices
+
+Without options the host uses the system's default audio devices and the first MIDI ports.
+
+| Option                   | Effect                                            |
+|--------------------------|---------------------------------------------------|
+| `--audio-output <name>`  | Play on this audio output device                  |
+| `--audio-input <name>`   | Capture from this audio input device              |
+| `--midi-input <name>`    | Receive from this MIDI input port                 |
+| `--midi-output <name>`   | Send to this MIDI output port                     |
+| `--no-midi-input`        | Receive no MIDI                                   |
+| `--no-midi-output`       | Send no MIDI                                      |
+
+A name has to match exactly, as `kahuna-runtime` lists the devices (`list_audio_outputs` and its siblings). A named
+device that does not exist ends `live` with an error, also if the patch does not use it. The devices stay as they are
+until `live` is restarted.
 
 ## Trying it out
 
@@ -55,11 +73,10 @@ The second line, after `ready`, is the reply for the `patch.json` the host start
 every unreadable line gets exactly one reply, in the order of the requests. The host does not write `patch.json`;
 saving it is up to the sender.
 
-`kahuna-compiler live` exits with status 1 and an `Error: …` on stderr if the host cannot be built or no audio output
-can be opened.
+`kahuna-compiler live` exits with status 1 and an `Error: …` on stderr if the host cannot be built, no audio output
+can be opened or a named device does not exist.
 
 ## Limits
 
 - Units are compiled into the host. A change of unit code, or of the libraries, needs a restart of `live`.
 - There is no ramp between the old and the new patch, so a change can click.
-- The devices are the system defaults.

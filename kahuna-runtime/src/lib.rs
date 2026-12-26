@@ -22,15 +22,27 @@ use kahuna_core::patch::KahunaPatch;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
-/// Which devices an instrument runs on. `None` is the system default (for MIDI the first port), a name
-/// selects the device with exactly that name (see the `list_` functions). The audio input and the MIDI
+/// Which devices an instrument runs on. For audio `None` is the system default, a name selects the
+/// device with exactly that name (see the `list_` functions). The audio input and the MIDI
 /// output are opened only if the patch has the interface for them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RuntimeConfig {
   pub audio_output: Option<String>,
-  pub midi_input: Option<String>,
+  pub midi_input: MidiPort,
   pub audio_input: Option<String>,
-  pub midi_output: Option<String>,
+  pub midi_output: MidiPort,
+}
+
+/// Which MIDI port an instrument uses in one direction.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum MidiPort {
+  /// The first port of the system.
+  #[default]
+  First,
+  /// The port with exactly this name.
+  Named(String),
+  /// No port: nothing is received, or nothing is sent.
+  Disabled,
 }
 
 /// An instrument that is playing. Audio and MIDI stop when it is dropped.
@@ -122,7 +134,7 @@ where
   }
 
   let midi_queue = Arc::new(Mutex::new(Vec::new()));
-  let midi_connection = midi::start_midi(Arc::clone(&midi_queue), config.midi_input.as_deref())?;
+  let midi_connection = connect_midi_input(&config.midi_input, Arc::clone(&midi_queue))?;
   let audio_buffer: AudioBuffer = Arc::new(Mutex::new(AudioBufferData::default()));
   let factory = CpalIoNodeFactory::new(
     Arc::clone(&midi_queue),
@@ -151,13 +163,21 @@ fn ensure_requested_devices_exist(config: &RuntimeConfig) -> Result<(), RuntimeE
       return Err(RuntimeError::AudioInputNotFound { name: name.clone(), available });
     }
   }
-  if let Some(name) = &config.midi_output {
+  if let MidiPort::Named(name) = &config.midi_output {
     let available = midi::list_outputs()?;
     if !available.contains(name) {
       return Err(RuntimeError::MidiOutputNotFound { name: name.clone(), available });
     }
   }
   Ok(())
+}
+
+fn connect_midi_input(port: &MidiPort, midi_queue: MidiQueue) -> Result<Option<midir::MidiInputConnection<()>>, RuntimeError> {
+  match port {
+    MidiPort::First => midi::start_midi(midi_queue, None),
+    MidiPort::Named(name) => midi::start_midi(midi_queue, Some(name)),
+    MidiPort::Disabled => Ok(None),
+  }
 }
 
 fn start_stream<P>(

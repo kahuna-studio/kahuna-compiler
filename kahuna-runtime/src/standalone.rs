@@ -2,7 +2,7 @@
 //! and waits for the keys that play the demo notes or quit.
 
 use crate::io_nodes::DeviceQuestions;
-use crate::{audio, midi, selection, RunningInstrument, RuntimeConfig, RuntimeError};
+use crate::{audio, midi, selection, MidiPort, RunningInstrument, RuntimeConfig, RuntimeError};
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use crossterm::terminal;
 use std::io::{self, IsTerminal};
@@ -18,7 +18,7 @@ pub(crate) fn choose_devices() -> Result<RuntimeConfig, RuntimeError> {
   if !io::stdin().is_terminal() {
     return Ok(RuntimeConfig::default());
   }
-  Ok(RuntimeConfig { audio_output: choose_audio_output()?, midi_input: choose_midi_input(), ..RuntimeConfig::default() })
+  Ok(RuntimeConfig { audio_output: choose_audio_output()?, midi_input: choose_midi_input().map_or(MidiPort::First, MidiPort::Named), ..RuntimeConfig::default() })
 }
 
 /// The questions for the devices only some patches need. Without a terminal nothing is asked.

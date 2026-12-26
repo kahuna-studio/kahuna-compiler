@@ -143,7 +143,8 @@ own. See [analyze](analyze.md).
 ## Playing an instrument while patching it
 
 The Studio does not load an instrument into its own process. `kahuna-compiler live my-synth/` runs it in a process of
-its own and takes changes of the patch over a message channel, see [live.md](live.md):
+its own and takes changes of the patch over a message channel, on the devices named on its command line, see
+[live.md](live.md):
 
 1. The compiler reads `instrument.toml`, locates the libraries and reads their manifests, as `build` does.
 2. It writes a crate `{instrument}-live` to `.kahuna/live/rust/`: `src/registry.rs` (the unit registry, see below),
@@ -402,8 +403,8 @@ that a host other than the generated `main.rs` can use it later:
 - `start(config, max_buffer_size, build_patch)` opens the devices, builds the patch with the device's sample
   rate and starts playing. It returns a `RunningInstrument`; dropping it stops audio and MIDI. `build_patch` gets
   the factory of the IO nodes, which the live host clones to create nodes for later changes. `RuntimeConfig`
-  selects the audio output, audio input, MIDI input and MIDI output by exact device name, `None` is the system
-  default (for MIDI the first port). `list_audio_outputs()`, `list_audio_inputs()`, `list_midi_inputs()` and
+  selects the audio output and input by exact device name, `None` is the system default, and the MIDI input and
+  output as a `MidiPort`: the first port, the port with a name, or none. `list_audio_outputs()`, `list_audio_inputs()`, `list_midi_inputs()` and
   `list_midi_outputs()` return the names to choose from.
 - `run_standalone(max_buffer_size, build_patch)` is what the generated `main.rs` calls. On a terminal it lists the
   audio outputs and MIDI inputs and asks for a number for each (Enter takes the default: the system's default audio

@@ -1,7 +1,7 @@
 use std::io;
 use std::path::PathBuf;
 
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
 use eyre::{eyre, Result, WrapErr};
 use std::process::{Command as Process, ExitCode};
 use kahuna_compiler::api::{patch_schema, write_library_manifest};
@@ -46,7 +46,7 @@ enum Command {
     /// Plays an instrument and changes its patch while it plays
     ///
     /// Builds a host with all units of kahuna-std in <instrument_dir>/.kahuna/live and runs it on the
-    /// default audio output and MIDI input. It plays patch.json and then takes changes as JSON messages,
+    /// given devices, else on the system's default audio devices and first MIDI ports. It plays patch.json and then takes changes as JSON messages,
     /// one per line, on stdin, and answers on stdout (see docs/live.md). The first build takes a while;
     /// cargo's output goes to stderr.
     Live {
@@ -60,6 +60,9 @@ enum Command {
         /// Directory for the generated files instead of <instrument_dir>/.kahuna/live
         #[arg(long)]
         output_dir: Option<PathBuf>,
+
+        #[command(flatten)]
+        devices: DeviceArguments,
     },
     /// Prints the units, interfaces and merges a patch of the instrument can be made of, as JSON
     ///
@@ -97,6 +100,53 @@ enum Command {
     },
 }
 
+/// The devices `live` plays on, each named exactly as the system names it.
+#[derive(Args, Default)]
+struct DeviceArguments {
+    /// Audio output device instead of the system default
+    #[arg(long, value_name = "NAME")]
+    audio_output: Option<String>,
+
+    /// Audio input device instead of the system default
+    #[arg(long, value_name = "NAME")]
+    audio_input: Option<String>,
+
+    /// MIDI input port instead of the first one
+    #[arg(long, value_name = "NAME", conflicts_with = "no_midi_input")]
+    midi_input: Option<String>,
+
+    /// MIDI output port instead of the first one
+    #[arg(long, value_name = "NAME", conflicts_with = "no_midi_output")]
+    midi_output: Option<String>,
+
+    /// Receive no MIDI
+    #[arg(long)]
+    no_midi_input: bool,
+
+    /// Send no MIDI
+    #[arg(long)]
+    no_midi_output: bool,
+}
+
+impl DeviceArguments {
+    /// The options for the host, which takes them under the same names.
+    fn host_options(&self) -> Vec<String> {
+        let named = [
+            ("--audio-output", &self.audio_output),
+            ("--audio-input", &self.audio_input),
+            ("--midi-input", &self.midi_input),
+            ("--midi-output", &self.midi_output),
+        ];
+        let disabled = [("--no-midi-input", self.no_midi_input), ("--no-midi-output", self.no_midi_output)];
+
+        named
+            .into_iter()
+            .filter_map(|(option, name)| name.as_ref().map(|name| format!("{option}={name}")))
+            .chain(disabled.into_iter().filter(|(_, set)| *set).map(|(option, _)| option.to_string()))
+            .collect()
+    }
+}
+
 fn main() -> ExitCode {
     match run_command(Cli::parse().command) {
         Ok(()) => ExitCode::SUCCESS,
@@ -110,7 +160,7 @@ fn main() -> ExitCode {
 fn run_command(command: Command) -> Result<()> {
     match command {
         Command::Build { instrument_dir, output_dir } => build(instrument_dir, output_dir),
-        Command::Live { instrument_dir, watch, output_dir } => live(instrument_dir, watch, output_dir),
+        Command::Live { instrument_dir, watch, output_dir, devices } => live(instrument_dir, watch, output_dir, devices),
         Command::Catalog { instrument_dir, output_dir } => catalog(instrument_dir, output_dir),
         Command::Analyze { instrument_dir } => analyze(instrument_dir),
         Command::Watch { instrument_dir } => compile_and_watch(instrument_dir),
@@ -161,7 +211,7 @@ fn analyze(instrument_dir: PathBuf) -> Result<()> {
 }
 
 /// Nothing is printed to stdout here: it belongs to the host's message channel.
-fn live(instrument_dir: PathBuf, watch: bool, output_dir: Option<PathBuf>) -> Result<()> {
+fn live(instrument_dir: PathBuf, watch: bool, output_dir: Option<PathBuf>, devices: DeviceArguments) -> Result<()> {
     let instrument_dir = resolve_base_dir(instrument_dir)?;
     let output_dir = output_dir.unwrap_or_else(|| instrument_dir.join(GENERATED_DIR).join(LIVE_DIR));
 
@@ -173,6 +223,7 @@ fn live(instrument_dir: PathBuf, watch: bool, output_dir: Option<PathBuf>) -> Re
     let status = Process::new(&host.executable)
         .arg(instrument_dir.join(PATCH_FILE))
         .args(watch.then_some("--watch"))
+        .args(devices.host_options())
         .status()
         .wrap_err_with(|| format!("Cannot run {}", host.executable.display()))?;
     if !status.success() {
@@ -213,4 +264,29 @@ fn resolve_base_dir(dir: PathBuf) -> Result<PathBuf> {
     }
 
     Ok(base_dir)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn host_options(arguments: &[&str]) -> Result<Vec<String>, clap::Error> {
+        let cli = Cli::try_parse_from(["kahuna-compiler", "live", "instrument"].iter().chain(arguments))?;
+        match cli.command {
+            Command::Live { devices, .. } => Ok(devices.host_options()),
+            _ => unreachable!("the command line starts with live"),
+        }
+    }
+
+    #[test]
+    fn the_device_options_are_passed_on_to_the_host() {
+        let options = host_options(&["--audio-output", "USB Audio", "--midi-input=Keys", "--no-midi-output"]).unwrap();
+
+        assert_eq!(options, ["--audio-output=USB Audio", "--midi-input=Keys", "--no-midi-output"]);
+    }
+
+    #[test]
+    fn a_midi_port_cannot_be_named_and_turned_off() {
+        assert!(host_options(&["--midi-input", "Keys", "--no-midi-input"]).is_err());
+    }
 }

@@ -1,4 +1,4 @@
-use crate::{audio, midi, RuntimeConfig};
+use crate::{audio, midi, MidiPort, RuntimeConfig};
 use kahuna_core::io_nodes::{AudioInputNode, AudioOutputNode, IoNodeFactory, MidiInputNode, MidiOutputNode};
 use kahuna_core::midi::{MidiEvent, MidiQueue};
 use std::collections::VecDeque;
@@ -53,8 +53,12 @@ impl IoNodeFactory for CpalIoNodeFactory {
 
     /// Without a usable port the node sends nowhere, which is reported on stderr.
     fn create_midi_out(&self) -> Box<dyn MidiOutputNode> {
-        let requested = self.chosen_midi_output.get_or_init(|| {
-            self.config.midi_output.clone().or_else(|| self.questions.and_then(|questions| (questions.midi_output)()))
+        if self.config.midi_output == MidiPort::Disabled {
+            return Box::new(MidiOut::new(Box::new(|_| {})));
+        }
+        let requested = self.chosen_midi_output.get_or_init(|| match &self.config.midi_output {
+            MidiPort::Named(name) => Some(name.clone()),
+            _ => self.questions.and_then(|questions| (questions.midi_output)()),
         });
         let node = midi::open_output(requested.as_deref()).unwrap_or_else(|error| {
             eprintln!("[MIDI] {error}. The MIDI output is not sent anywhere.");
