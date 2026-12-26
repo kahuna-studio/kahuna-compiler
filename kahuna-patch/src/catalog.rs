@@ -27,7 +27,7 @@ impl ValueKind {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ValueType {
   /// What decides whether two ports fit, and what error messages call the type: the name as written
-  /// in the unit, with `Unipolar` and `Bipolar` as `f32`, which they are aliases of. Two different
+  /// in the unit, with `Unipolar`, `Bipolar` and `Frequency` as `f32`, which they are aliases of. Two different
   /// types with the same name pass here and are stopped by rustc when the generated crate is built.
   pub name: String,
   /// How generated code names the type. For the port of a unit it is the alias the unit macro defines,

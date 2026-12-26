@@ -19,16 +19,16 @@ pub struct AdsrEnvelope {
   #[input]
   gate: Parameter<bool>,
 
-  #[input(default = 0.01)]
+  #[input(default = 0.01, range = 0.0..)]
   attack: Parameter<f32>,
 
-  #[input(default = 0.1)]
+  #[input(default = 0.1, range = 0.0..)]
   decay: Parameter<f32>,
 
   #[input(default = 0.7)]
-  sustain: Parameter<f32>,
+  sustain: Parameter<Unipolar>,
 
-  #[input(default = 0.2)]
+  #[input(default = 0.2, range = 0.0..)]
   release: Parameter<f32>,
 
   #[output]

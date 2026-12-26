@@ -1,7 +1,7 @@
 use proc_macro2::Ident;
 use syn::Type;
 use kahuna_core::{Rate, StreamKind};
-use crate::{DefaultValue};
+use crate::{DefaultValue, PortRange};
 
 pub struct PortConfiguration {
   pub direction: Direction,
@@ -14,6 +14,8 @@ pub struct PortConfiguration {
   /// `value_type` is the `T`.
   pub optional: bool,
   pub value_type: Type,
+  /// The declared range, else the one the value type implies.
+  pub range: Option<PortRange>,
 }
 
 impl PortConfiguration {

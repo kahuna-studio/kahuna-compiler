@@ -12,6 +12,7 @@ use kahuna_unit_syntax::{
   parse_enum, parse_unit, parse_value_operator, Direction, LiteralValue, PortConfiguration, UnitAttributes,
   UnitKind as DeclaredKind, ENUM_MARKER,
 };
+use kahuna_unit_syntax::PortRange;
 use quote::ToTokens;
 use syn::ext::IdentExt;
 use syn::{Attribute, DeriveInput, Ident, Item, ItemEnum, ItemFn, ItemStruct, Meta, Type, Visibility};
@@ -227,7 +228,7 @@ fn port_entry(port: &PortConfiguration) -> PortEntry {
     min_connections: None,
     required: port.required(),
     default: port.default_value.as_ref().map(|default| literal_json(default.literal)),
-    range: None,
+    range: port.range.map(PortRange::bounds),
   }
 }
 
@@ -249,7 +250,7 @@ fn value_operator_port_entry(
     required: (port.direction == Direction::Input && port.min_connections.is_none())
       .then(|| port.default_value.is_none()),
     default: port.default_value.as_ref().map(|default| literal_json(default.literal)),
-    range: port.range.map(|(low, high)| [low, high]),
+    range: port.range.map(PortRange::bounds),
   }
 }
 
@@ -584,7 +585,7 @@ mod tests {
     assert_eq!(unit.type_parameters, ["T"]);
     assert_eq!(unit.ports[0].required, Some(false));
     assert_eq!(unit.ports[0].default, Some(serde_json::Value::from(0.5)));
-    assert_eq!(unit.ports[0].range, Some([0.0, 1.0]));
+    assert_eq!(unit.ports[0].range, Some([Some(0.0), Some(1.0)]));
     assert_eq!(unit.ports[1].min_connections, Some(3));
     assert_eq!(unit.ports[1].required, None);
     assert_eq!(unit.ports[2].value_type, "T");

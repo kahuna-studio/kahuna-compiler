@@ -1,5 +1,5 @@
 use kahuna_core::midi::MidiEvent;
-use kahuna_core::ModuleEnv;
+use kahuna_core::{Frequency, ModuleEnv};
 use kahuna_unit::kahuna_converter;
 
 #[kahuna_converter(id = "to-freq")]
@@ -11,7 +11,7 @@ pub struct MidiEventToFrequencyParameter {
     midi_events: Midi,
 
     #[output]
-    out: Parameter<f32>,
+    out: Parameter<Frequency>,
 }
 
 impl MidiEventToFrequencyParameter {

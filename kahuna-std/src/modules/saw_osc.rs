@@ -1,6 +1,6 @@
 use crate::phase_generators::AudioRatePhase;
 use crate::poly_blep::poly_blep;
-use kahuna_core::ModuleEnv;
+use kahuna_core::{Frequency, ModuleEnv};
 use kahuna_unit::kahuna_module;
 
 /// Band-limited sawtooth: rises from -1 to 1 over one period, then jumps back.
@@ -10,7 +10,7 @@ pub struct SawOsc {
   phase: AudioRatePhase,
 
   #[input]
-  frequency: Control,
+  frequency: Parameter<Frequency>,
 
   #[output(rate = Rate::AudioRate)]
   out: Audio,

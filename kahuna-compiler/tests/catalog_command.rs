@@ -15,9 +15,13 @@ fn prints_units_with_ports_defaults_ranges_and_options() {
   assert_eq!(adsr["short_name"], "adsr");
   assert_eq!(
     port(adsr, "inputs", "attack"),
-    &json!({ "name": "attack", "kind": "parameter", "value_type": "f32", "arity": "optional", "default": 0.01 })
+    &json!({ "name": "attack", "kind": "parameter", "value_type": "f32", "arity": "optional", "default": 0.01, "range": [0.0, null] })
   );
-  assert_eq!(port(adsr, "outputs", "envelope"), &json!({ "name": "envelope", "kind": "signal", "value_type": "f32" }));
+  assert_eq!(port(adsr, "outputs", "envelope"), &json!({ "name": "envelope", "kind": "signal", "value_type": "f32", "range": [0.0, 1.0] }));
+
+  let sine = unit(&catalog, "kahuna-std/sine");
+  assert_eq!(port(sine, "inputs", "frequency")["range"], json!([0.0, 20000.0]));
+  assert_eq!(port(sine, "outputs", "out")["range"], json!([-1.0, 1.0]));
 
   let multiply = unit(&catalog, "kahuna-std/multiply");
   assert_eq!(multiply["kind"], "operator");
@@ -46,6 +50,7 @@ fn prints_every_interface_and_merge_mode_of_the_patch_schema() {
   }
   let audio_out = interfaces.iter().find(|interface| interface["interface"] == "audio_out").unwrap();
   assert_eq!(audio_out["inputs"].as_array().unwrap().len(), 2);
+  assert_eq!(audio_out["inputs"][0]["range"], json!([-1.0, 1.0]));
   assert_eq!(catalog["merge"]["modes"], json!(["average", "sum"]));
   assert_eq!(catalog["merge"]["inputs"], json!([{ "name": "in", "arity": "required" }]));
 }

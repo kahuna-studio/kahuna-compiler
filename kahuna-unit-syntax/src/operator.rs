@@ -10,7 +10,7 @@ use syn::{
 
 pub(crate) use crate::model::declaration::operator_declaration::OperatorDeclaration;
 pub(crate) use crate::model::declaration::operator_port::{OperatorPort, OperatorPortType};
-use crate::{Direction, LiteralValue, UnitAttributes, UnitKind, literal_value};
+use crate::{Direction, LiteralValue, PortRange, UnitAttributes, UnitKind};
 
 /// The name of a value operator's output port.
 pub const OUTPUT_PORT: &str = "out";
@@ -188,7 +188,7 @@ fn read_input_attribute(attribute: &Attribute, port: &mut OperatorPort) -> syn::
             if port.port_type != OperatorPortType::Number || is_list {
                 return Err(meta.error("`range` only applies to single f32 inputs"));
             }
-            port.range = Some(parse_range(&meta.value()?.parse()?)?);
+            port.range = Some(PortRange::parse(&meta.value()?.parse()?)?);
             Ok(())
         } else if meta.path.is_ident("min") {
             if !is_list {
@@ -205,22 +205,6 @@ fn read_input_attribute(attribute: &Attribute, port: &mut OperatorPort) -> syn::
             Err(meta.error("unknown key; expected `default`, `range`, or `min`"))
         }
     })
-}
-
-/// `0.0..=1.0`, with literal bounds.
-fn parse_range(expression: &Expr) -> syn::Result<(f64, f64)> {
-    let bound = |bound: Option<&Expr>| match bound.and_then(literal_value) {
-        Some(LiteralValue::Float(value)) => Some(value),
-        Some(LiteralValue::Integer(value)) => Some(value as f64),
-        _ => None,
-    };
-    let Expr::Range(range) = expression else {
-        return Err(syn::Error::new_spanned(expression, "expected a range with literal bounds, e.g. `0.0..=1.0`"));
-    };
-    match (bound(range.start.as_deref()), bound(range.end.as_deref())) {
-        (Some(low), Some(high)) if low < high => Ok((low, high)),
-        _ => Err(syn::Error::new_spanned(expression, "expected a range with literal bounds, low below high, e.g. `0.0..=1.0`")),
-    }
 }
 
 fn port_type(rust_type: &Type, type_parameters: &[Ident]) -> syn::Result<OperatorPortType> {
@@ -292,7 +276,7 @@ mod tests {
         assert_eq!(operator.id, "scale-offset");
         assert!(port(&operator, "input").default_value.is_none());
         assert_eq!(port(&operator, "scale").default_value.as_ref().unwrap().literal, LiteralValue::Float(1.0));
-        assert_eq!(port(&operator, "scale").range, Some((-2.0, 2.0)));
+        assert_eq!(port(&operator, "scale").range, Some(PortRange { low: Some(-2.0), high: Some(2.0) }));
     }
 
     #[test]

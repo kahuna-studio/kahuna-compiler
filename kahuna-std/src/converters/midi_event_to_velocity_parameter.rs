@@ -1,5 +1,5 @@
 use kahuna_core::midi::MidiEvent;
-use kahuna_core::ModuleEnv;
+use kahuna_core::{ModuleEnv, Unipolar};
 use kahuna_unit::kahuna_converter;
 
 /// Turns MIDI events into the velocity (strike strength) of the most recently pressed note, scaled to 0.0..=1.0.
@@ -14,7 +14,7 @@ pub struct MidiEventToVelocityParameter {
     midi_events: Midi,
 
     #[output]
-    out: Parameter<f32>,
+    out: Parameter<Unipolar>,
 }
 
 impl MidiEventToVelocityParameter {

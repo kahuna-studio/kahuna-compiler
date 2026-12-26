@@ -55,7 +55,11 @@
           "name": "envelope",
           "stream_type": "signal",
           "rate": "audio",
-          "value_type": "Unipolar"
+          "value_type": "Unipolar",
+          "range": [
+            0.0,
+            1.0
+          ]
         }
       ]
     },
@@ -93,7 +97,11 @@
           "name": "out",
           "stream_type": "parameter",
           "rate": "control",
-          "value_type": "Unipolar"
+          "value_type": "Unipolar",
+          "range": [
+            0.0,
+            1.0
+          ]
         }
       ]
     }

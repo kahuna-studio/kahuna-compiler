@@ -4,10 +4,13 @@
 use serde::Serialize;
 use serde_json::Value as Json;
 
+use kahuna_unit_syntax::PortRange;
+
 use kahuna_patch::analysis::interface_ports;
 use kahuna_patch::catalog::{Arity, CallStyle, PortSpec, UnitSpec, ValueKind};
 use kahuna_patch::patch_graph::{InterfaceKind, MergeMode};
 
+use crate::compilation_steps::library_manifest_generator::library_manifest::PortDirection;
 use crate::compilation_steps::library_resolver::library_resolver::ResolvedLibraries;
 
 #[derive(Debug, Serialize)]
@@ -75,8 +78,9 @@ pub struct PortDescription {
   pub min_connections: Option<usize>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub default: Option<Json>,
+  /// `[low, high]` of numeric ports, `null` for an open side; absent if all values are fine.
   #[serde(skip_serializing_if = "Option::is_none")]
-  pub range: Option<[f64; 2]>,
+  pub range: Option<[Option<f64>; 2]>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -120,8 +124,9 @@ pub fn describe_libraries(resolved: &ResolvedLibraries) -> CatalogDescription {
 fn describe_unit(unit: &str, spec: &UnitSpec, resolved: &ResolvedLibraries) -> UnitDescription {
   let library = unit.split_once('/').map_or(unit, |(library, _)| library);
   let options = |port: &PortSpec| resolved.enum_options.get(&(library.to_string(), port.value_type.name.clone())).cloned();
+  let hint = |direction, port: &PortSpec| resolved.port_hints.get(&(unit.to_string(), direction, port.name.clone()));
   let input = |port: &PortSpec| {
-    let hint = resolved.port_hints.get(&(unit.to_string(), port.name.clone()));
+    let hint = hint(PortDirection::Input, port);
     PortDescription {
       default: hint.and_then(|hint| hint.default.clone()),
       range: hint.and_then(|hint| hint.range),
@@ -129,7 +134,11 @@ fn describe_unit(unit: &str, spec: &UnitSpec, resolved: &ResolvedLibraries) -> U
       ..describe_input(port)
     }
   };
-  let output = |port: &PortSpec| PortDescription { options: options(port), ..describe_output(port) };
+  let output = |port: &PortSpec| PortDescription {
+    range: hint(PortDirection::Output, port).and_then(|hint| hint.range),
+    options: options(port),
+    ..describe_output(port)
+  };
   UnitDescription {
     unit: unit.to_string(),
     kind: match spec.call_style {
@@ -148,9 +157,15 @@ fn describe_interface(interface: InterfaceKind) -> InterfaceDescription {
   let (inputs, outputs) = interface_ports(interface);
   InterfaceDescription {
     interface,
-    inputs: inputs.iter().map(describe_input).collect(),
-    outputs: outputs.iter().map(describe_output).collect(),
+    inputs: inputs.iter().map(describe_input).map(with_audio_range).collect(),
+    outputs: outputs.iter().map(describe_output).map(with_audio_range).collect(),
   }
+}
+
+/// The signals of the interfaces are audio, which no unit source declares.
+fn with_audio_range(port: PortDescription) -> PortDescription {
+  let range = (port.kind == Some(PortKind::Signal)).then(|| PortRange::implied_by("Bipolar")).flatten();
+  PortDescription { range: range.map(PortRange::bounds), ..port }
 }
 
 fn describe_merge() -> MergeDescription {

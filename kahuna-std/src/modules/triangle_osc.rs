@@ -1,5 +1,5 @@
 use crate::phase_generators::AudioRatePhase;
-use kahuna_core::ModuleEnv;
+use kahuna_core::{Frequency, ModuleEnv};
 use kahuna_unit::kahuna_module;
 
 /// Triangle wave. Starts at 0, peaks at a quarter period, bottoms out at three quarters.
@@ -9,7 +9,7 @@ pub struct TriangleOsc {
   phase: AudioRatePhase,
 
   #[input]
-  frequency: Control,
+  frequency: Parameter<Frequency>,
 
   #[output(rate = Rate::AudioRate)]
   out: Audio,

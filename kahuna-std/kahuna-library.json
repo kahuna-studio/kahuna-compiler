@@ -18,7 +18,11 @@
           "name": "out",
           "stream_type": "parameter",
           "rate": "control",
-          "value_type": "f32"
+          "value_type": "Frequency",
+          "range": [
+            0.0,
+            20000.0
+          ]
         }
       ]
     },
@@ -60,7 +64,11 @@
           "name": "out",
           "stream_type": "parameter",
           "rate": "control",
-          "value_type": "f32"
+          "value_type": "Unipolar",
+          "range": [
+            0.0,
+            1.0
+          ]
         }
       ]
     },
@@ -84,7 +92,11 @@
           "rate": "control",
           "value_type": "f32",
           "required": false,
-          "default": 0.01
+          "default": 0.01,
+          "range": [
+            0.0,
+            null
+          ]
         },
         {
           "direction": "input",
@@ -93,16 +105,24 @@
           "rate": "control",
           "value_type": "f32",
           "required": false,
-          "default": 0.1
+          "default": 0.1,
+          "range": [
+            0.0,
+            null
+          ]
         },
         {
           "direction": "input",
           "name": "sustain",
           "stream_type": "parameter",
           "rate": "control",
-          "value_type": "f32",
+          "value_type": "Unipolar",
           "required": false,
-          "default": 0.7
+          "default": 0.7,
+          "range": [
+            0.0,
+            1.0
+          ]
         },
         {
           "direction": "input",
@@ -111,14 +131,22 @@
           "rate": "control",
           "value_type": "f32",
           "required": false,
-          "default": 0.2
+          "default": 0.2,
+          "range": [
+            0.0,
+            null
+          ]
         },
         {
           "direction": "output",
           "name": "envelope",
           "stream_type": "signal",
           "rate": "audio",
-          "value_type": "Unipolar"
+          "value_type": "Unipolar",
+          "range": [
+            0.0,
+            1.0
+          ]
         }
       ]
     },
@@ -133,15 +161,23 @@
           "stream_type": "signal",
           "rate": "audio",
           "value_type": "Bipolar",
-          "required": true
+          "required": true,
+          "range": [
+            -1.0,
+            1.0
+          ]
         },
         {
           "direction": "input",
           "name": "center",
           "stream_type": "parameter",
           "rate": "control",
-          "value_type": "f32",
-          "required": true
+          "value_type": "Frequency",
+          "required": true,
+          "range": [
+            0.0,
+            20000.0
+          ]
         },
         {
           "direction": "input",
@@ -150,14 +186,22 @@
           "rate": "control",
           "value_type": "f32",
           "required": false,
-          "default": 1.0
+          "default": 1.0,
+          "range": [
+            0.0,
+            null
+          ]
         },
         {
           "direction": "output",
           "name": "out",
           "stream_type": "signal",
           "rate": "audio",
-          "value_type": "Bipolar"
+          "value_type": "Bipolar",
+          "range": [
+            -1.0,
+            1.0
+          ]
         }
       ]
     },
@@ -172,23 +216,35 @@
           "stream_type": "signal",
           "rate": "audio",
           "value_type": "Bipolar",
-          "required": true
+          "required": true,
+          "range": [
+            -1.0,
+            1.0
+          ]
         },
         {
           "direction": "input",
           "name": "high_pass_cutoff",
           "stream_type": "parameter",
           "rate": "control",
-          "value_type": "f32",
-          "required": false
+          "value_type": "Frequency",
+          "required": false,
+          "range": [
+            0.0,
+            20000.0
+          ]
         },
         {
           "direction": "input",
           "name": "low_pass_cutoff",
           "stream_type": "parameter",
           "rate": "control",
-          "value_type": "f32",
-          "required": false
+          "value_type": "Frequency",
+          "required": false,
+          "range": [
+            0.0,
+            20000.0
+          ]
         },
         {
           "direction": "input",
@@ -197,14 +253,22 @@
           "rate": "control",
           "value_type": "Unipolar",
           "required": false,
-          "default": 0.3
+          "default": 0.3,
+          "range": [
+            0.0,
+            1.0
+          ]
         },
         {
           "direction": "output",
           "name": "out",
           "stream_type": "signal",
           "rate": "audio",
-          "value_type": "Bipolar"
+          "value_type": "Bipolar",
+          "range": [
+            -1.0,
+            1.0
+          ]
         }
       ]
     },
@@ -226,7 +290,11 @@
           "name": "out",
           "stream_type": "signal",
           "rate": "audio",
-          "value_type": "Bipolar"
+          "value_type": "Bipolar",
+          "range": [
+            -1.0,
+            1.0
+          ]
         }
       ]
     },
@@ -240,15 +308,23 @@
           "name": "frequency",
           "stream_type": "parameter",
           "rate": "control",
-          "value_type": "Unipolar",
-          "required": true
+          "value_type": "Frequency",
+          "required": true,
+          "range": [
+            0.0,
+            20000.0
+          ]
         },
         {
           "direction": "output",
           "name": "out",
           "stream_type": "signal",
           "rate": "audio",
-          "value_type": "Bipolar"
+          "value_type": "Bipolar",
+          "range": [
+            -1.0,
+            1.0
+          ]
         }
       ]
     },
@@ -262,15 +338,23 @@
           "name": "frequency",
           "stream_type": "parameter",
           "rate": "control",
-          "value_type": "Unipolar",
-          "required": true
+          "value_type": "Frequency",
+          "required": true,
+          "range": [
+            0.0,
+            20000.0
+          ]
         },
         {
           "direction": "output",
           "name": "out",
           "stream_type": "signal",
           "rate": "audio",
-          "value_type": "Bipolar"
+          "value_type": "Bipolar",
+          "range": [
+            -1.0,
+            1.0
+          ]
         }
       ]
     },
@@ -284,8 +368,12 @@
           "name": "frequency",
           "stream_type": "parameter",
           "rate": "control",
-          "value_type": "Unipolar",
-          "required": true
+          "value_type": "Frequency",
+          "required": true,
+          "range": [
+            0.0,
+            20000.0
+          ]
         },
         {
           "direction": "input",
@@ -294,14 +382,22 @@
           "rate": "control",
           "value_type": "Unipolar",
           "required": false,
-          "default": 0.5
+          "default": 0.5,
+          "range": [
+            0.0,
+            1.0
+          ]
         },
         {
           "direction": "output",
           "name": "out",
           "stream_type": "signal",
           "rate": "audio",
-          "value_type": "Bipolar"
+          "value_type": "Bipolar",
+          "range": [
+            -1.0,
+            1.0
+          ]
         }
       ]
     },
@@ -315,15 +411,23 @@
           "name": "frequency",
           "stream_type": "parameter",
           "rate": "control",
-          "value_type": "Unipolar",
-          "required": true
+          "value_type": "Frequency",
+          "required": true,
+          "range": [
+            0.0,
+            20000.0
+          ]
         },
         {
           "direction": "output",
           "name": "out",
           "stream_type": "signal",
           "rate": "audio",
-          "value_type": "Bipolar"
+          "value_type": "Bipolar",
+          "range": [
+            -1.0,
+            1.0
+          ]
         }
       ]
     },
@@ -357,21 +461,33 @@
           "name": "index",
           "stream_type": "parameter",
           "rate": "control",
-          "value_type": "f32"
+          "value_type": "f32",
+          "range": [
+            0.0,
+            null
+          ]
         },
         {
           "direction": "output",
           "name": "count",
           "stream_type": "parameter",
           "rate": "control",
-          "value_type": "f32"
+          "value_type": "f32",
+          "range": [
+            1.0,
+            null
+          ]
         },
         {
           "direction": "output",
           "name": "position",
           "stream_type": "parameter",
           "rate": "control",
-          "value_type": "f32"
+          "value_type": "Bipolar",
+          "range": [
+            -1.0,
+            1.0
+          ]
         }
       ]
     },

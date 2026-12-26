@@ -21,8 +21,12 @@ pub struct Signal<T>(PhantomData<T>);
 pub struct Parameter<T>(PhantomData<T>);
 pub struct Event<T>(PhantomData<T>);
 
+// The names of these value types stand for a range, which manifests and editors show, see
+// `PortRange::implied_by` in `kahuna-unit-syntax`.
 pub type Unipolar = f32;
 pub type Bipolar = f32;
+/// In Hz.
+pub type Frequency = f32;
 
 pub type Audio = Signal<Bipolar>;
 pub type Control = Parameter<Unipolar>;

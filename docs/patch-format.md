@@ -86,8 +86,22 @@ modules can be modulated.
 `"defaults": { "<port>": <number or boolean> }` gives an input without a connection a value. It replaces the default
 of the unit, and it stands in for the cable of a required input. A connection to the port wins over the value, which
 stays in the file. A number is for ports of type `f32`, `true` or `false` for `bool`. Only parameter inputs of modules
-and the inputs of value operators have defaults. The `range` of a port in the library manifest is a hint for the UI
-and is not checked against a value.
+and the inputs of value operators have defaults. Values are not checked against the [range](#ranges) of the port.
+
+### Ranges
+
+A patch has no ranges of its own; they come from the units. A port has the range its unit declares with
+`#[input(range = ..)]` or `#[output(range = ..)]`, else the range its value type stands for:
+
+| Type in the unit's source              | Range        |
+|----------------------------------------|--------------|
+| `Unipolar`, and so `Control`           | 0 to 1       |
+| `Bipolar`, and so `Audio`              | -1 to 1      |
+| `Frequency`, in Hz                     | 0 to 20000   |
+| anything else, e.g. `f32`              | none         |
+
+Only the name as written counts: a library's own `type Cutoff = f32` stands for no range, so its ports declare one.
+Ranges don't decide what connects, and nothing on a cable is clamped or rescaled: a sum of audio signals can exceed 1.
 
 ## Rules the compiler checks
 
@@ -98,7 +112,7 @@ and is not checked against a value.
 | Every edge and every default names an existing node and an existing port.                                                                                                                                                                                 | `unknown node`, `does not exist`, `has no input port`                                                     |
 | The units exist in the libraries of the instrument and have the kind of the node.                                                                                                                                                                         | `uses unknown unit`, `has the wrong kind for unit`                                                        |
 | The edges form no cycle.                                                                                                                                                                                                                                  | `contains a cycle`                                                                                        |
-| A source fits the port: the same kind of stream (events, signal or parameter; a value operator takes signals and parameters) and the same value type (`Unipolar` and `Bipolar` are `f32`).                                                                | `type mismatch`                                                                                           |
+| A source fits the port: the same kind of stream (events, signal or parameter; a value operator takes signals and parameters) and the same value type (`Unipolar`, `Bipolar` and `Frequency` are `f32`).                                                                | `type mismatch`                                                                                           |
 | A required input has exactly one connection or a default. An optional input has at most one connection. An input that takes several connections has at least its minimum, indexed from 0 without gaps.                                                    | `needs exactly one connection`, `accepts at most one`, `needs at least`, `must be contiguous`             |
 | A default or an amount only goes to a port that can take it: `f32` and `bool` parameters, not an input with several connections, a signal, an event or the input of a converter, a region, a merge or an interface. A modulated port needs a start value. | `default for`, `cannot be modulated`, `no value to start from`                                            |
 | An interface is not inside a region. `lanes` is at least 1. A merge is inside a region and is fed by the lanes of that region.                                                                                                                            | `cannot be inside region`, `at least one lane`, `is outside of any region`, `needs input from the region` |

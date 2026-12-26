@@ -1,6 +1,6 @@
 use crate::phase_generators::AudioRatePhase;
 use crate::poly_blep::poly_blep;
-use kahuna_core::ModuleEnv;
+use kahuna_core::{Frequency, ModuleEnv};
 use kahuna_unit::kahuna_module;
 
 /// Pulse limits: a pulse width of exactly 0 or 1 would be silence (a constant).
@@ -15,7 +15,7 @@ pub struct SquareOsc {
   phase: AudioRatePhase,
 
   #[input]
-  frequency: Control,
+  frequency: Parameter<Frequency>,
 
   #[input(default = 0.5)]
   pulse_width: Control,

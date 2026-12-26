@@ -1,6 +1,7 @@
 use proc_macro2::Ident;
 use crate::model::declaration::literal::DefaultValue;
 use crate::model::declaration::port_configuration::Direction;
+use crate::model::declaration::port_range::PortRange;
 
 pub struct OperatorPort {
   pub direction: Direction,
@@ -10,7 +11,7 @@ pub struct OperatorPort {
   pub min_connections: Option<usize>,
   pub default_value: Option<DefaultValue>,
   /// A hint for the UI, e.g. for drawing a knob; values outside are still valid.
-  pub range: Option<(f64, f64)>,
+  pub range: Option<PortRange>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

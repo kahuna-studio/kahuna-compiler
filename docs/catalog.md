@@ -21,9 +21,9 @@ The command reads `instrument.toml` and checks its `kahuna` entry, as `build` do
       "kind": "module",
       "short_name": "adsr",
       "inputs": [
-        { "name": "attack", "kind": "parameter", "value_type": "f32", "arity": "optional", "default": 0.01 }
+        { "name": "attack", "kind": "parameter", "value_type": "f32", "arity": "optional", "default": 0.01, "range": [0.0, null] }
       ],
-      "outputs": [{ "name": "envelope", "kind": "signal", "value_type": "f32" }]
+      "outputs": [{ "name": "envelope", "kind": "signal", "value_type": "f32", "range": [0.0, 1.0] }]
     }
   ],
   "interfaces": [
@@ -62,14 +62,19 @@ The inputs of a region are those of its opener, e.g. `midi_events` of `kahuna-st
 |-------------------|-------------------------------------------------------------------------------------|
 | `name`            | The port in a reference like `adsr_0.attack`                                        |
 | `kind`            | `event`, `signal`, `parameter`, or `number`, which takes a signal or a parameter     |
-| `value_type`      | Two ports fit when their names are equal; `Unipolar` and `Bipolar` appear as `f32`  |
+| `value_type`      | Two ports fit when their names are equal; `Unipolar`, `Bipolar` and `Frequency` appear as `f32` |
 | `options`         | Ports of an enum type: the names of its variants, in the order of the source         |
 | `arity`           | Inputs only: `required`, `optional` or `variadic`                                   |
 | `min_connections` | Variadic inputs only                                                                |
 | `default`         | Inputs that declare one: the value without connection and without patch value       |
-| `range`           | Inputs that declare one, `[low, high]`: a hint, values outside are valid            |
+| `range`           | `[low, high]` of numeric ports, see [ranges](#ranges)                               |
 
-Only value operators declare ranges so far.
+### Ranges
+
+`range` says which values a port is meant for. `null` is an open side, e.g. `[0.0, null]` for a time. A numeric port
+without `range` takes or gives any value. The catalog has the resolved range, so editors don't derive one from a type:
+it is what the unit declares, else what the value type in the unit's source stands for, see
+[patch format](patch-format.md#ranges). The signals of the audio interfaces are `[-1.0, 1.0]`.
 
 A `required` input of kind `parameter` or `number` can take its value from the `defaults` of the patch
 instead of a connection, see [patch format](patch-format.md).

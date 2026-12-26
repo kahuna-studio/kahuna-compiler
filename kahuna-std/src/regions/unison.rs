@@ -1,4 +1,4 @@
-use kahuna_core::ModuleEnv;
+use kahuna_core::{Bipolar, ModuleEnv};
 use kahuna_unit::kahuna_region;
 
 /// Stacks the same sound on every lane and tells each lane where it sits in the stack. The index runs from
@@ -7,14 +7,14 @@ use kahuna_unit::kahuna_region;
 /// inside the region, e.g. with `scale-offset`.
 #[kahuna_region(id = "unison")]
 pub struct Unison {
-    #[output]
+    #[output(range = 0.0..)]
     index: Parameter<f32>,
 
-    #[output]
+    #[output(range = 1.0..)]
     count: Parameter<f32>,
 
     #[output]
-    position: Parameter<f32>,
+    position: Parameter<Bipolar>,
 }
 
 impl Unison {

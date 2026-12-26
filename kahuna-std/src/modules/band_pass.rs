@@ -1,5 +1,5 @@
 use crate::state_variable_filter::StateVariableFilter;
-use kahuna_core::ModuleEnv;
+use kahuna_core::{Frequency, ModuleEnv};
 use kahuna_unit::kahuna_module;
 
 /// Band pass with a resonant peak around one center frequency, a "wah" or formant filter.
@@ -15,9 +15,9 @@ pub struct BandPass {
     input: Audio,
 
     #[input]
-    center: Parameter<f32>,
+    center: Parameter<Frequency>,
 
-    #[input(default = 1.0)]
+    #[input(default = 1.0, range = 0.0..)]
     bandwidth: Parameter<f32>,
 
     #[output]

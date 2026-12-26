@@ -75,12 +75,12 @@ pub struct PortEntry {
   pub required: Option<bool>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub default: Option<serde_json::Value>,
-  /// A hint for the UI, `[low, high]`; values outside are still valid.
+  /// `[low, high]` of the values the port is meant for, `null` for an open side; values outside are still valid.
   #[serde(default, skip_serializing_if = "Option::is_none")]
-  pub range: Option<[f64; 2]>,
+  pub range: Option<[Option<f64>; 2]>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PortDirection {
   Input,

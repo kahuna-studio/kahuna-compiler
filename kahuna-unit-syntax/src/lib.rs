@@ -19,6 +19,7 @@ pub use operator::{parse_value_operator, strip_input_attributes};
 pub use crate::model::declaration::literal::{DefaultValue, LiteralValue};
 pub use crate::model::declaration::port_configuration::Direction as Direction;
 pub use crate::model::declaration::port_configuration::PortConfiguration as PortConfiguration;
+pub use crate::model::declaration::port_range::PortRange;
 pub use crate::model::declaration::unit_declaration::UnitDeclaration as UnitDeclaration;
 pub use crate::model::declaration::unit_kind::UnitKind as UnitKind;
 pub use crate::model::syntax::unit_attributes::UnitAttributes as UnitAttributes;
@@ -191,6 +192,7 @@ fn parse_port(direction: Direction, field: &Field) -> syn::Result<PortConfigurat
 
     let mut rate_override: Option<Rate> = None;
     let mut default_value: Option<DefaultValue> = None;
+    let mut declared_range: Option<PortRange> = None;
     if matches!(attribute.meta, syn::Meta::List(_)) {
         attribute.parse_nested_meta(|meta| {
             if meta.path.is_ident("rate") {
@@ -199,8 +201,14 @@ fn parse_port(direction: Direction, field: &Field) -> syn::Result<PortConfigurat
             } else if meta.path.is_ident("default") {
                 default_value = Some(parse_default_value(meta.value()?.parse()?)?);
                 Ok(())
+            } else if meta.path.is_ident("range") {
+                if stream_kind == StreamKind::Event || is_named(&value_type, "bool") {
+                    return Err(meta.error("`range` only applies to numeric signal and parameter ports"));
+                }
+                declared_range = Some(PortRange::parse(&meta.value()?.parse()?)?);
+                Ok(())
             } else {
-                Err(meta.error("unknown key; expected `rate` or `default`"))
+                Err(meta.error("unknown key; expected `rate`, `default`, or `range`"))
             }
         })?;
     }
@@ -234,6 +242,8 @@ fn parse_port(direction: Direction, field: &Field) -> syn::Result<PortConfigurat
         ));
     }
 
+    let range = declared_range.or_else(|| PortRange::implied_by(&last_segment_name(&value_type)));
+
     Ok(PortConfiguration {
         direction,
         identifier: field_identifier,
@@ -243,7 +253,21 @@ fn parse_port(direction: Direction, field: &Field) -> syn::Result<PortConfigurat
         default_value,
         optional,
         value_type,
+        range,
     })
+}
+
+/// The name of a type without its path, e.g. `Unipolar` for `kahuna_core::Unipolar`; empty for
+/// types that aren't paths.
+fn last_segment_name(value_type: &Type) -> String {
+    match value_type {
+        Type::Path(type_path) => type_path.path.segments.last().map(|segment| segment.ident.to_string()).unwrap_or_default(),
+        _ => String::new(),
+    }
+}
+
+fn is_named(value_type: &Type, name: &str) -> bool {
+    last_segment_name(value_type) == name
 }
 
 /// `Option<T>` becomes `(T, true)`, any other type is returned as it is.
@@ -435,6 +459,41 @@ mod tests {
             "struct Unit { #[input] a: Event<Option<f32>> }",
             "struct Unit { #[output] a: Parameter<Option<f32>> }",
             "struct Unit { #[input(default = 1.0)] a: Parameter<Option<f32>> }",
+        ] {
+            let input = parse_struct(invalid);
+            assert!(parse_unit(UnitKind::Module, &input, &UnitAttributes::default()).is_err(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn value_types_imply_ranges_and_declared_ranges_win() {
+        let input = parse_struct(
+            "struct Unit { #[input] a: Audio, #[input] b: Control, #[input] c: Parameter<Option<Frequency>>, \
+             #[input(range = 0.0..)] d: Parameter<f32>, #[input(range = -2.0..=2.0)] e: Audio, #[input] f: Parameter<f32> }",
+        );
+        let module = parse_unit(UnitKind::Module, &input, &UnitAttributes::default()).unwrap();
+        let ranges: Vec<_> = module.ports.iter().map(|port| port.range.map(PortRange::bounds)).collect();
+        assert_eq!(
+            ranges,
+            [
+                Some([Some(-1.0), Some(1.0)]),
+                Some([Some(0.0), Some(1.0)]),
+                Some([Some(0.0), Some(20_000.0)]),
+                Some([Some(0.0), None]),
+                Some([Some(-2.0), Some(2.0)]),
+                None,
+            ]
+        );
+    }
+
+    #[test]
+    fn rejects_ranges_without_meaning() {
+        for invalid in [
+            "struct Unit { #[input(range = ..)] a: Parameter<f32> }",
+            "struct Unit { #[input(range = 1.0..=0.0)] a: Parameter<f32> }",
+            "struct Unit { #[input(range = 0.0..=MAX)] a: Parameter<f32> }",
+            "struct Unit { #[input(range = 0.0..=1.0)] a: Parameter<bool> }",
+            "struct Unit { #[input(range = 0.0..=1.0)] a: Midi }",
         ] {
             let input = parse_struct(invalid);
             assert!(parse_unit(UnitKind::Module, &input, &UnitAttributes::default()).is_err(), "{invalid}");

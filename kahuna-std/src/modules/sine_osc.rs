@@ -1,4 +1,4 @@
-use kahuna_core::ModuleEnv;
+use kahuna_core::{Frequency, ModuleEnv};
 use kahuna_unit::kahuna_module;
 use crate::phase_generators::AudioRatePhase;
 use std::f32::consts::PI;
@@ -8,7 +8,7 @@ pub struct SineOsc {
     phase: AudioRatePhase,
 
     #[input]
-    frequency: Control,
+    frequency: Parameter<Frequency>,
 
     #[output(rate = Rate::AudioRate)]
     out: Audio,

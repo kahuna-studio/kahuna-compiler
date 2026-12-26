@@ -61,25 +61,25 @@ pub struct ResolvedLibraries {
   pub unsupported_units: Vec<String>,
   /// The libraries as dependencies of the generated crate.
   pub dependencies: Vec<CargoDependency>,
-  /// What the manifests declare about input ports for editors; patch analysis does not need it.
+  /// What the manifests declare about ports for editors; patch analysis does not need it.
   pub port_hints: HashMap<PortKey, PortHint>,
   /// The variants of the libraries' enums, for editors.
   pub enum_options: HashMap<EnumKey, Vec<String>>,
 }
 
-/// A unit as patches refer to it, and the name of one of its input ports.
-pub type PortKey = (String, String);
+/// A unit as patches refer to it, and the direction and name of one of its ports.
+pub type PortKey = (String, PortDirection, String);
 
 /// A library, and the name of one of its enums as ports write it as their value type.
 pub type EnumKey = (String, String);
 
-/// What an editor shows for an input port.
+/// What an editor shows for a port.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PortHint {
-  /// What the port has while it is unconnected and the patch gives it no value.
+  /// Inputs only: what the port has while it is unconnected and the patch gives it no value.
   pub default: Option<Json>,
-  /// `[low, high]`; values outside are still valid.
-  pub range: Option<[f64; 2]>,
+  /// `[low, high]`, `None` for an open side; values outside are still valid.
+  pub range: Option<[Option<f64>; 2]>,
 }
 
 /// Writes the `Cargo.toml` of the generated project in `output_dir`, locates every library, and reads their manifests.
@@ -133,9 +133,9 @@ fn port_hints(dependencies: &[LibraryDependency], manifests: &[LibraryManifest])
     .zip(manifests)
     .flat_map(|(dependency, manifest)| manifest.units.iter().map(move |unit| (format!("{}/{}", dependency.key, unit.id), unit)))
     .flat_map(|(reference, unit)| {
-      unit.ports.iter().filter(|port| port.direction == PortDirection::Input).map(move |port| {
+      unit.ports.iter().map(move |port| {
         let hint = PortHint { default: port.default.clone(), range: port.range };
-        ((reference.clone(), port.name.clone()), hint)
+        ((reference.clone(), port.direction, port.name.clone()), hint)
       })
     })
     .collect()
@@ -375,10 +375,10 @@ fn value_type(port: &PortEntry, unit_rust_path: &str, extern_name: &str) -> Resu
   Ok(ValueType { name: type_name(&port.value_type), path })
 }
 
-/// `Unipolar` and `Bipolar` are `f32`, and ports with either connect to ports with the other.
+/// `Unipolar`, `Bipolar` and `Frequency` are `f32`, and ports with any of them connect to each other.
 fn type_name(value_type: &str) -> String {
   match value_type {
-    "Unipolar" | "Bipolar" => "f32".to_string(),
+    "Unipolar" | "Bipolar" | "Frequency" => "f32".to_string(),
     other => other.to_string(),
   }
 }
@@ -501,6 +501,7 @@ mod tests {
 
     assert!(value_type("Unipolar").matches(&value_type("Bipolar")));
     assert!(value_type("Unipolar").matches(&value_type("f32")));
+    assert!(value_type("Frequency").matches(&value_type("Unipolar")));
     assert!(!value_type("Unipolar").matches(&value_type("bool")));
   }
 

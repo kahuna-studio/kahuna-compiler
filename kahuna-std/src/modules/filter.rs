@@ -1,5 +1,5 @@
 use crate::state_variable_filter::{Response, StateVariableFilter};
-use kahuna_core::ModuleEnv;
+use kahuna_core::{Frequency, ModuleEnv};
 use kahuna_unit::kahuna_module;
 
 /// Two-pole filter whose type follows what is connected: only `low_pass_cutoff` makes a low pass,
@@ -17,10 +17,10 @@ pub struct Filter {
     input: Audio,
 
     #[input]
-    high_pass_cutoff: Parameter<Option<f32>>,
+    high_pass_cutoff: Parameter<Option<Frequency>>,
 
     #[input]
-    low_pass_cutoff: Parameter<Option<f32>>,
+    low_pass_cutoff: Parameter<Option<Frequency>>,
 
     #[input(default = 0.3)]
     resonance: Control,
