@@ -12,7 +12,7 @@ use kahuna_patch::catalog::{Arity, CallStyle, ValueKind};
 
 use crate::layout::{Layout, NodeKey, NodeSlots, Role};
 use crate::schedule::{Instance, Schedule, Takeover};
-use crate::step::{LaneCall, MergeStep, Modulation, Runner, Step, UnitStep};
+use crate::step::{LaneCall, MergeStep, Modulation, Runner, Step, Term, UnitStep};
 
 /// Goes through the nodes in the order they run, which is also the order their units are created in.
 /// Nodes that `previous` has get no new instances: the schedule takes them over from the one `previous`
@@ -93,7 +93,9 @@ enum Feed<'a> {
 struct ModulatedFeed<'a> {
     wire: usize,
     start: Box<Feed<'a>>,
-    offsets: Vec<(f32, &'a BufferRef)>,
+    modulations: &'a [kahuna_patch::analysis::Modulation],
+    /// The range of the port, to which the modulated value is limited.
+    limits: [Option<f32>; 2],
 }
 
 impl<'a> Planner<'a> {
@@ -358,8 +360,8 @@ impl<'a> Planner<'a> {
             self.ensure_type(wire, ValueType::of::<f32>(), None, port.name)?;
         }
         let wire = self.add_wire(WireType::parameter::<f32>(), self.lane_count(&node.run_domain));
-        let offsets = input.modulations.iter().map(|modulation| (modulation.amount, &modulation.source)).collect();
-        Ok(Feed::Modulated(ModulatedFeed { wire, start: Box::new(start), offsets }))
+        let limits = input.port.range.map_or([None, None], |range| range.0).map(|bound| bound.map(|bound| bound as f32));
+        Ok(Feed::Modulated(ModulatedFeed { wire, start: Box::new(start), modulations: &input.modulations, limits }))
     }
 
     /// The call for the lane `lane` of a node that runs in `run_lanes` lanes.
@@ -373,12 +375,16 @@ impl<'a> Planner<'a> {
                     let start = self
                         .source_of(&modulated.start, lane, run_lanes)?
                         .ok_or_else(|| eyre!("a modulated input has no value to start from"))?;
-                    let offsets = modulated
-                        .offsets
+                    let terms = modulated
+                        .modulations
                         .iter()
-                        .map(|(amount, buffer)| Ok((*amount, self.source_in_lane(buffer, lane, run_lanes)?)))
+                        .map(|modulation| {
+                            let source = self.source_in_lane(&modulation.source, lane, run_lanes)?;
+                            Ok(Term { offset: modulation.offset(), scale: modulation.scale(), source })
+                        })
                         .collect::<Result<Vec<_>>>()?;
-                    modulations.push(Modulation { target, start, offsets });
+                    let [minimum, maximum] = modulated.limits;
+                    modulations.push(Modulation { target, start, terms, minimum, maximum });
                     Ok(Some(target))
                 }
                 other => self.source_of(other, lane, run_lanes),

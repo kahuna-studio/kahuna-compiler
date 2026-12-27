@@ -75,11 +75,23 @@ outputs, which hold one value per lane.
 
 `{ "from": "<output port>", "to": "<input port>" }` feeds the input with the output. An output port is never indexed.
 
-`"amount": <number>` makes the edge a modulation. It does not feed the port; it adds `amount` times the value of the
-source to the value of the port, in the unit of the port (`600` for a cutoff in Hz). The value to start from is the
-cable of the port, else its value in `defaults`. Any number of edges can modulate a port. A source can be a signal or
-a parameter of type `f32`; the value of a signal is the one at the start of the block. Only `f32` parameter inputs of
-modules can be modulated.
+`"low": <number>` and `"high": <number>` make the edge a modulation; it needs both. It does not feed the port. The
+range of the source is mapped onto `low` to `high`, and the result is added to the value of the port, in the unit of the
+port: `low` is what the smallest value of the source adds, `high` what its largest one adds.
+
+| Source                       | `low`, `high` | Adds to a cutoff                        |
+|------------------------------|---------------|-----------------------------------------|
+| envelope, 0 to 1             | `0`, `3000`   | 0 Hz at rest, up to 3000 Hz             |
+| LFO, -1 to 1                 | `-200`, `200` | 200 Hz down and up                      |
+| LFO, -1 to 1                 | `0`, `400`    | 0 to 400 Hz, one way only               |
+| envelope, 0 to 1             | `0`, `-500`   | nothing at rest, down to -500 Hz        |
+
+The value to start from is the cable of the port, else its value in `defaults`. Any number of edges can modulate a port,
+and what they add is summed. The result is limited to the [range](#ranges) of the port. A source can be a signal or a
+parameter of type `f32`; the value of a signal is the one at the start of the block. It needs a
+[derived range](#derived-ranges) with both ends, since `low` and `high` stand for them. The mapping follows the range,
+not the values that happen to be played: a source of 0 to 20000 that stays near 440 moves little between `low` and
+`high`. Only `f32` parameter inputs of modules can be modulated.
 
 ### Defaults
 
@@ -109,6 +121,7 @@ compile, and `kahuna-compiler manifest` rejects the library.
 The signals of `audio_in` and `audio_out` have the range -1 to 1.
 
 Ranges don't decide what connects, and nothing on a cable is clamped or rescaled: a sum of audio signals can exceed 1.
+The one exception is a [modulated](#edges) input, whose value is limited to the range of its port.
 
 The output of a value operator has no declared range. The operator states how it follows from the ranges of its inputs,
 in the `range` argument of its attribute, e.g. `#[kahuna_value_operator(range = input * scale + offset)]`:
@@ -137,16 +150,16 @@ From the ranges of the units, the analysis derives which values can arrive at ea
 | Output of a merge with `sum`                        | those of its input times the lanes of its region                      |
 | Input with a cable                                  | those of the source                                                   |
 | Input without a cable                               | the one value in `defaults`, else the default of the unit             |
-| Modulated input                                     | the start value plus, for every modulation, `amount` times the source |
+| Modulated input                                     | the start value plus `low` to `high` of every modulation, limited     |
 
-An open side stays open, and a negative `amount` swaps the sides of the source. The values of a port are unknown if
-its unit declares no range for it, or an operator no rule, and so is everything derived from them: a modulated input
-whose start value or one of whose sources is unknown, or a merge of unknown values. An operator can still give known
-values from an unknown input: what `clamp` gives lies between its bounds.
+An open side stays open, and a negative factor swaps the sides. The values of a port are unknown if its unit declares no
+range for it, or an operator no rule, and so is everything derived from them, such as a merge of unknown values. An
+operator can still give known values from an unknown input: what `clamp` gives lies between its bounds. A modulated input
+with an unknown start value is bounded by the range of its port.
 
-An input that is fed or modulated beyond its range is a [warning](#diagnostics). Unknown values are not, and neither is
-what value operators calculate, directly or through a merge: the bounds of their results are the extremes of all
-combinations, which e.g. a pitch ratio times a frequency never gets near.
+An input that is fed beyond its range is a [warning](#diagnostics). Unknown values are not, and neither is what value
+operators calculate, directly or through a merge: the bounds of their results are the extremes of all combinations,
+which e.g. a pitch ratio times a frequency never gets near. A modulated input cannot leave its range.
 
 ## Rules the compiler checks
 
@@ -159,7 +172,7 @@ combinations, which e.g. a pitch ratio times a frequency never gets near.
 | The edges form no cycle.                                                                                                                                                                                                                                  | `contains a cycle`                                                                                        |
 | A source fits the port: the same kind of stream (events, signal or parameter; a value operator takes signals and parameters) and the same value type (`Unipolar`, `Bipolar` and `Frequency` are `f32`).                                                                | `type mismatch`                                                                                           |
 | A required input has exactly one connection or a default. An optional input has at most one connection. An input that takes several connections has at least its minimum, indexed from 0 without gaps.                                                    | `needs exactly one connection`, `accepts at most one`, `needs at least`, `must be contiguous`             |
-| A default or an amount only goes to a port that can take it: `f32` and `bool` parameters, not an input with several connections, a signal, an event or the input of a converter, a region, a merge or an interface. A modulated port needs a start value. | `default for`, `cannot be modulated`, `no value to start from`                                            |
+| A default or a modulation only goes to a port that can take it: `f32` and `bool` parameters, not an input with several connections, a signal, an event or the input of a converter, a region, a merge or an interface. A modulated port needs a start value. A modulation needs `low`, `high` and a source with a range. | `default for`, `cannot be modulated`, `no value to start from`, `needs a number as`, `range is unknown` |
 | An interface is not inside a region. `lanes` is at least 1. A merge is inside a region and is fed by the lanes of that region.                                                                                                                            | `cannot be inside region`, `at least one lane`, `is outside of any region`, `needs input from the region` |
 | A node reads what is outside of all regions and the lanes of the regions it is in. What other lanes have produced reaches it only through a merge.                                                                                                        | `reads the lanes of region`, `route it through a merge`                                                   |
 | Events only merge with the mode `sum`.                                                                                                                                                                                                                    | `cannot be averaged`                                                                                      |
@@ -186,7 +199,7 @@ points at something questionable: `build` and `live` print it to stderr and go o
 | `cycle`                                                                  | Nodes that feed each other                    |
 | `type_mismatch`, `missing_connection`, `too_many_connections`, `invalid_index`, `invalid_modulation` | Connections     |
 | `default_out_of_range` (warning)                                         | A value in `defaults` outside its range       |
-| `range_exceeded` (warning)                                               | A cable or modulation beyond an input’s range |
+| `range_exceeded` (warning)                                               | A cable beyond an input’s range               |
 
 ## Changing the format
 

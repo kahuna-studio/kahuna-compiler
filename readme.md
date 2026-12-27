@@ -67,8 +67,7 @@ from stdin and prints its errors and warnings as JSON, and with `--ranges` the v
 
 Input ports that have no cable can get a value in a `defaults` section of `patch.json`, e.g.
 `"defaults": { "adsr_0.release": 1.5 }`. It replaces the default of the unit, and a cable to the port wins.
-An edge with an `amount` modulates a port instead of feeding it: `{ "from": "lfo_0.out", "to": "filter_0.low_pass_cutoff",
-"amount": 600 }` adds 600 Hz times the LFO to the cutoff, which starts from a cable or from the value in `defaults`.
+Cables can also modulate a port instead of feeding it ([docs/patch-format.md](docs/patch-format.md#edges)).
 
 ---
 

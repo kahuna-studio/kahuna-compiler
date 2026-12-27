@@ -13,15 +13,21 @@
     },
     "Edge": {
       "properties": {
-        "amount": {
-          "description": "Makes the edge a modulation: the port gets `amount` times the source added to its value, in the unit\nof the port (`600` for a cutoff in Hz). A port without this is fed by the edge as it is.",
+        "from": {
+          "$ref": "#/$defs/PortRef"
+        },
+        "high": {
           "type": [
             "number",
             "null"
           ]
         },
-        "from": {
-          "$ref": "#/$defs/PortRef"
+        "low": {
+          "description": "`low` and `high` make the edge a modulation: the source's range is mapped onto `low` to `high`, and the\nresult is added to the value of the port, both in the unit of the port (`-200` and `200` for a cutoff\nin Hz). `low` is what the smallest value of the source adds, `high` what its largest one adds; a `low`\nabove `high` inverts the source. A port without both is fed by the edge as it is.",
+          "type": [
+            "number",
+            "null"
+          ]
         },
         "to": {
           "$ref": "#/$defs/PortRef"

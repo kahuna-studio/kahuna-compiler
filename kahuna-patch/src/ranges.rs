@@ -34,14 +34,15 @@ pub fn derive_ranges(nodes: &[AnalyzedNode]) -> PortRanges {
   ranges
 }
 
-/// A warning for every input that is fed or modulated beyond its range. A value in the `defaults` of the
-/// patch is left out: it has its own warning. So is what value operators calculate: the bounds of their
+/// A warning for every input that is fed beyond its range. A modulated input is limited to its range and a
+/// value in the `defaults` of the patch has its own warning, so both are left out. So is what value operators calculate: the bounds of their
 /// results are the extremes of all combinations of their inputs, which e.g. a pitch ratio never gets near.
 pub fn range_warnings(nodes: &[AnalyzedNode], ranges: &PortRanges) -> Vec<Diagnostic> {
   let calculated = calculated_outputs(nodes);
   nodes
     .iter()
     .flat_map(|node| node.inputs.iter().map(move |input| (node, input)))
+    .filter(|(_, input)| input.modulations.is_empty())
     .filter(|(_, input)| !sources(input).any(|source| calculated.contains(&key_of(source))))
     .flat_map(|(node, input)| input_warnings(&node.id, input, ranges))
     .collect()
@@ -49,7 +50,7 @@ pub fn range_warnings(nodes: &[AnalyzedNode], ranges: &PortRanges) -> Vec<Diagno
 
 fn input_warnings(node_id: &str, input: &ResolvedInput, ranges: &PortRanges) -> Vec<Diagnostic> {
   let Some(expected) = input.port.range else { return Vec::new() };
-  if input.connections.is_empty() && input.modulations.is_empty() {
+  if input.connections.is_empty() {
     return Vec::new();
   }
   input_keys(node_id, input)
@@ -83,10 +84,9 @@ fn calculated_outputs(nodes: &[AnalyzedNode]) -> HashSet<String> {
   calculated
 }
 
-/// What feeds and modulates an input.
+/// What feeds an input.
 fn sources(input: &ResolvedInput) -> impl Iterator<Item = &BufferRef> {
-  let connected = input.connections.iter().map(|connection| &connection.source);
-  connected.chain(input.modulations.iter().map(|modulation| &modulation.source))
+  input.connections.iter().map(|connection| &connection.source)
 }
 
 /// The keys of an input in `PortRanges::inputs`: one per indexed connection, else one for the port.
@@ -117,11 +117,27 @@ fn input_ranges(node_id: &str, input: &ResolvedInput, outputs: &BTreeMap<String,
     Some(connection) => source_range(&connection.source, outputs),
     None => default_range(input),
   };
-  let modulated = input.modulations.iter().try_fold(start, |sum, modulation| {
-    let swept = scale(source_range(&modulation.source, outputs)?, shortest(modulation.amount));
-    Some(sum.map(|sum| add(sum, swept)))
+  let range = if input.modulations.is_empty() { start } else { Some(modulated_range(start, input)) };
+  range.filter(|range| range.0 != [None, None]).map(|range| (port, rounded(range))).into_iter().collect()
+}
+
+/// The start value plus what every modulation adds between its `low` and `high`, limited to the range of the
+/// port, as the patch does when it runs. So the range of the port bounds an unknown start value, too.
+fn modulated_range(start: Option<ValueRange>, input: &ResolvedInput) -> ValueRange {
+  let start = start.unwrap_or(ValueRange([None, None]));
+  let swept = input.modulations.iter().fold(start, |sum, modulation| {
+    let [low, high] = [modulation.low, modulation.high].map(shortest);
+    add(sum, ValueRange([Some(low.min(high)), Some(low.max(high))]))
   });
-  modulated.flatten().map(|range| (port, rounded(range))).into_iter().collect()
+  input.port.range.map_or(swept, |limits| clamp(swept, limits))
+}
+
+fn clamp(ValueRange([low, high]): ValueRange, ValueRange([minimum, maximum]): ValueRange) -> ValueRange {
+  let limit = |value: f64| {
+    let raised = minimum.map_or(value, |minimum| value.max(minimum));
+    maximum.map_or(raised, |maximum| raised.min(maximum))
+  };
+  ValueRange([low.map(limit).or(minimum), high.map(limit).or(maximum)])
 }
 
 /// A merge gives what its lanes give; every other node what its ports declare.

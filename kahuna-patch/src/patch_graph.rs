@@ -151,10 +151,20 @@ impl PatchGraph {
 pub struct Edge {
     pub from: PortRef,
     pub to: PortRef,
-    /// Makes the edge a modulation: the port gets `amount` times the source added to its value, in the unit
-    /// of the port (`600` for a cutoff in Hz). A port without this is fed by the edge as it is.
+    /// `low` and `high` make the edge a modulation: the source's range is mapped onto `low` to `high`, and the
+    /// result is added to the value of the port, both in the unit of the port (`-200` and `200` for a cutoff
+    /// in Hz). `low` is what the smallest value of the source adds, `high` what its largest one adds; a `low`
+    /// above `high` inverts the source. A port without both is fed by the edge as it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub amount: Option<serde_json::Number>,
+    pub low: Option<serde_json::Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub high: Option<serde_json::Number>,
+}
+
+impl Edge {
+    pub fn is_modulation(&self) -> bool {
+        self.low.is_some() || self.high.is_some()
+    }
 }
 
 /// A reference to a node's port, optionally indexed — e.g. `mult_0.in[0]` or `merge_0.out`.
@@ -326,8 +336,9 @@ fn describe_node(id: Option<&str>, position: usize) -> String {
 fn parse_edge(position: usize, value: serde_json::Value) -> Result<Edge, Diagnostic> {
     let end = |name: &str| value.get(name).and_then(|end| end.as_str()).unwrap_or_default().to_string();
     let location = EdgeLocation { from: end("from"), to: end("to") };
-    serde_json::from_value::<Edge>(value).map_err(|error| {
-        let error = parse_error(DiagnosticCode::InvalidEdge, format!("edge at position {position}: {error}"));
+    let edge = reject_replaced_fields(&value).and_then(|()| Ok(serde_json::from_value::<Edge>(value)?));
+    edge.map_err(|error| {
+        let error = parse_error(DiagnosticCode::InvalidEdge, format!("edge at position {position}: {error:#}"));
         Diagnostic { edge: Some(location), ..error }
     })
 }
@@ -354,6 +365,15 @@ fn deserialize_nodes<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<N
     } else {
         Err(serde::de::Error::custom(Diagnostics(errors)))
     }
+}
+
+/// Modulations written before they had `low` and `high` have an `amount`, which would otherwise be ignored and
+/// turn the modulation into a connection.
+fn reject_replaced_fields(edge: &serde_json::Value) -> Result<()> {
+    if edge.get("amount").is_some() {
+        bail!("'amount' is replaced by 'low' and 'high', what the smallest and the largest value of the source add to the port");
+    }
+    Ok(())
 }
 
 /// Patches written before regions have a `poly` node, with the nodes of its region next to it.
@@ -438,27 +458,36 @@ mod tests {
     }
 
     #[test]
-    fn test_an_edge_can_have_an_amount() {
-        let json = r#"{ "nodes": [], "edges": [
-            { "from": "lfo_0.out", "to": "filter_0.cutoff", "amount": 600 },
-            { "from": "env_0.envelope", "to": "filter_0.cutoff", "amount": -0.5 },
-            { "from": "freq_0.out", "to": "sine_0.frequency" } ] }"#;
+    fn test_an_edge_can_have_offsets() {
+        let graph: PatchGraph = r#"{ "nodes": [], "edges": [
+            { "from": "lfo_0.out", "to": "filter_0.cutoff", "low": -600, "high": 0.5 },
+            { "from": "env_0.envelope", "to": "filter_0.cutoff" }
+        ] }"#
+            .parse()
+            .unwrap();
 
-        let graph: PatchGraph = json.parse().unwrap();
-
-        assert_eq!(graph.edges[0].amount, Some(600.into()));
-        assert_eq!(graph.edges[1].amount, Some(serde_json::Number::from_f64(-0.5).unwrap()));
-        assert_eq!(graph.edges[2].amount, None);
-        assert!(!serde_json::to_string(&graph.edges[2]).unwrap().contains("amount"));
+        assert_eq!(graph.edges[0].low, Some((-600).into()));
+        assert_eq!(graph.edges[0].high, serde_json::Number::from_f64(0.5));
+        assert!(!graph.edges[1].is_modulation());
+        assert!(!serde_json::to_string(&graph.edges[1]).unwrap().contains("low"));
     }
 
     #[test]
-    fn test_an_amount_that_is_not_a_number_is_rejected() {
-        let error = r#"{ "nodes": [], "edges": [ { "from": "a.out", "to": "b.in", "amount": "half" } ] }"#
+    fn test_an_offset_that_is_not_a_number_is_rejected() {
+        let error = r#"{ "nodes": [], "edges": [ { "from": "a.out", "to": "b.in", "low": "half", "high": 1 } ] }"#
             .parse::<PatchGraph>()
             .unwrap_err();
 
         assert!(format!("{error:#}").contains("failed to parse patch graph"), "{error:#}");
+    }
+
+    #[test]
+    fn test_an_amount_points_to_low_and_high() {
+        let error = r#"{ "nodes": [], "edges": [ { "from": "a.out", "to": "b.in", "amount": 1 } ] }"#
+            .parse::<PatchGraph>()
+            .unwrap_err();
+
+        assert!(format!("{error:#}").contains("replaced by 'low' and 'high'"), "{error:#}");
     }
 
     #[test]

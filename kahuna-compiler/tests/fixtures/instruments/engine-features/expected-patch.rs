@@ -378,11 +378,15 @@ impl KahunaPatch for Patch {
                                         .first()
                                         .copied()
                                         .unwrap_or_default()
-                                + (1500f32) * self.state.poly_0__to_velocity_0__out[lane]),
+                                + (1500f32) * self.state.poly_0__to_velocity_0__out[lane])
+                                .max(0f32)
+                                .min(20000f32),
                         ),
                         Some(
                             (0.5f32
-                                + (-0.1f32) * self.state.poly_0__merge_position__out[lane]),
+                                + (-0.1f32) * self.state.poly_0__merge_position__out[lane])
+                                .max(0f32)
+                                .min(1f32),
                         ),
                     ),
                     &mut <kahuna_std::modules::filter::Filter as kahuna_core::KahunaModule>::Outputs::new(

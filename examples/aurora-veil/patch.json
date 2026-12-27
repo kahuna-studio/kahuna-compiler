@@ -422,17 +422,20 @@
     {
       "from": "swell_env_0.envelope",
       "to": "filter_0.low_pass_cutoff",
-      "amount": 2000
+      "low": 0,
+      "high": 2000
     },
     {
       "from": "air_lfo_0.out",
       "to": "filter_0.low_pass_cutoff",
-      "amount": 600
+      "low": -600,
+      "high": 600
     },
     {
       "from": "body_lfo_0.out",
       "to": "square_0.pulse_width",
-      "amount": 0.3
+      "low": -0.3,
+      "high": 0.3
     }
   ],
   "defaults": {

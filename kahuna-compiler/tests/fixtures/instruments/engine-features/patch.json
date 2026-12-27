@@ -60,9 +60,9 @@
     { "from": "detune_0.out", "to": "merge_position.in" },
 
     { "from": "merge_0.out", "to": "filter_0.input" },
-    { "from": "sine_lfo.out", "to": "filter_0.low_pass_cutoff", "amount": 900 },
-    { "from": "to-velocity_0.out", "to": "filter_0.low_pass_cutoff", "amount": 1500 },
-    { "from": "merge_position.out", "to": "filter_0.resonance", "amount": -0.1 },
+    { "from": "sine_lfo.out", "to": "filter_0.low_pass_cutoff", "low": -900, "high": 900 },
+    { "from": "to-velocity_0.out", "to": "filter_0.low_pass_cutoff", "low": 0, "high": 1500 },
+    { "from": "merge_position.out", "to": "filter_0.resonance", "low": 0.5, "high": -0.5 },
     { "from": "filter_0.out", "to": "multiply_0.in[0]" },
     { "from": "adsr_0.envelope", "to": "multiply_0.in[1]" },
     { "from": "multiply_0.out", "to": "merge_1.in" },

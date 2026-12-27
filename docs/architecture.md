@@ -209,8 +209,8 @@ aliases of `f32` whose names stand for a range; `range = ..` on a port declares 
 `kahuna-unit-syntax` resolves this once, so manifests and the catalog carry the result. Distinct newtypes were
 rejected: they would need converters between ports that only differ in the values they are meant for. A value written
 by hand is checked against the range: a unit's `default` outside it is an error of the shared parser, a value in the
-`defaults` of a patch only a warning, since nothing is clamped and the patch still says what was meant. What arrives
-over cables and modulations is derived by the analysis (`kahuna-patch/src/ranges.rs`) and is a warning too, for every
+`defaults` of a patch only a warning, since it is not clamped and the patch still says what was meant. What arrives
+over cables is derived by the analysis (`kahuna-patch/src/ranges.rs`) and is a warning too, for every
 input with a range. A value that is unknown raises none, and neither does one that value operators calculate: the bounds
 of `frequency * ratio` reach far beyond what a patch plays. See [patch format](patch-format.md#ranges).
 
@@ -300,17 +300,20 @@ the wrong type are errors that name the key. A number outside the `range`
 of its port is a warning, not an error. The section has the shape that a preset of the same ports needs later, and the
 values are what automation overrides at run time.
 
-**An edge with an `amount` modulates a port.** `{ "from": "lfo_0.out", "to": "filter_0.low_pass_cutoff", "amount": 600 }`
-does not feed the port; it adds `amount` times the value of the source to it, in the unit of the port (Hz for a
-cutoff). The value to start from is the cable of the port or, without one, its value in `defaults`, which is the
-position of the knob; the amount is the range around it. A bipolar source such as an LFO moves the value around the
-start, a unipolar one such as an envelope from the start upwards, and a negative amount reverses it. Any number of
-edges can modulate one port, and they add up. A source can be a signal or a parameter of type `f32`; the value of a
-signal is the one at the start of the block, so the port is modulated at block rate (a block of 256 frames at 48 kHz
-is about 5 ms, and the filter interpolates its coefficients across the block). This is also how a signal reaches a
-parameter input, which a plain edge cannot do. Only `f32` parameter inputs of modules can be modulated; a value
-operator takes signals directly, and an input of another type or an input without a start value is an error that names
-the port. `defaults` do not need a cable to be modulated, and a sweep beyond the `range` of the port is a warning.
+**An edge with `low` and `high` modulates a port.** `{ "from": "lfo_0.out", "to": "filter_0.low_pass_cutoff",
+"low": -600, "high": 600 }` does not feed the port; it maps the range of the source onto `low` to `high` and adds the
+result, in the unit of the port (Hz for a cutoff). The value the port has without it, from a cable or from `defaults`,
+is where the sweep starts: the position of the knob, as in Vital or Massive, with `low` and `high` as the two ends of
+the sweep around it. Two offsets say what a single factor could not without knowing the source: an LFO can move a value
+one way only, and the numbers on a cable read in the unit of the port whatever the source's range is. Absolute targets
+were rejected: the knob would lose its effect, and two modulations of one port could not be added. Any number of edges
+can modulate one port, and they add up. The result is limited to the range of the port, since several modulations easily
+sum beyond it. A source can be a signal or a parameter of type `f32` with a known range; the value of a signal is the
+one at the start of the block, so the port is modulated at block rate (a block of 256 frames at 48 kHz is about 5 ms,
+fast enough for LFOs and envelopes, not for audio-rate FM; the filter interpolates its coefficients across the block). The analysis derives the source's range and turns `low` and
+`high` into an offset and a factor, which both backends apply. Only `f32` parameter inputs of modules can be modulated; a
+value operator takes a signal as it is, so there is nothing to start from. `defaults` do not need a cable to be
+modulated.
 
 **An enum is the simplest custom type.** A plain enum marked `#[kahuna_enum]` is the value type of parameter ports,
 e.g. `Parameter<Option<NoiseColor>>` on the `noise` unit. The macro adds `Debug`, `Clone`, `Copy`, `PartialEq`, `Eq`
@@ -400,7 +403,7 @@ it over before its next block and sends the replaced one back.
   same numbers of lanes (for a region, its own as well). It keeps its instances, and the values of its output wires,
   since a unit need not write an output that did not change; no state is copied. Interfaces are kept by their id too.
   Every other node gets new instances, so changing the lane count of a region starts the voices inside it anew.
-  Anything else (connections, defaults, amounts, merge modes, the order of the nodes) changes without new instances.
+  Anything else (connections, defaults, `low` and `high`, merge modes, the order of the nodes) changes without new instances.
 - **The audio thread neither allocates nor frees.** The new schedule has empty places for what stays, and the engine
   swaps those in from the old one. Removed instances go back to the editor inside the replaced schedule and are
   dropped by its next `update` or `free_retired`. Both queues hold `MAX_PENDING_UPDATES` schedules; while the engine

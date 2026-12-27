@@ -148,8 +148,8 @@ fn a_modulation_sweeps_the_port_from_its_start_value() {
       { "id": "lfo_0", "kind": "module", "unit": "kahuna-std/sine" },
       { "id": "adsr_0", "kind": "module", "unit": "kahuna-std/adsr" }
     ], "edges": [
-      { "from": "lfo_0.out", "to": "adsr_0.sustain", "amount": 0.2 },
-      { "from": "lfo_0.out", "to": "adsr_0.sustain", "amount": -0.1 }
+      { "from": "lfo_0.out", "to": "adsr_0.sustain", "low": -0.2, "high": 0.2 },
+      { "from": "lfo_0.out", "to": "adsr_0.sustain", "low": 0.1, "high": -0.1 }
     ], "defaults": { "lfo_0.frequency": 2, "adsr_0.gate": true, "adsr_0.sustain": 0.7 } }"#;
 
   let analyzed = analyze(&patch.parse().unwrap(), &instrument().catalog).unwrap();
@@ -158,6 +158,44 @@ fn a_modulation_sweeps_the_port_from_its_start_value() {
   assert_eq!(analyzed.ranges.inputs["lfo_0.frequency"], range(2.0, 2.0));
   assert_eq!(analyzed.ranges.inputs["adsr_0.sustain"], range(0.4, 1.0));
   assert_eq!(analyzed.warnings, []);
+}
+
+#[test]
+fn a_modulated_input_is_limited_to_the_range_of_its_port() {
+  let patch = r#"{ "nodes": [
+      { "id": "lfo_0", "kind": "module", "unit": "kahuna-std/sine" },
+      { "id": "adsr_0", "kind": "module", "unit": "kahuna-std/adsr" }
+    ], "edges": [
+      { "from": "lfo_0.out", "to": "adsr_0.sustain", "low": -2, "high": 2 }
+    ], "defaults": { "lfo_0.frequency": 2, "adsr_0.gate": true, "adsr_0.sustain": 0.7 } }"#;
+
+  let analyzed = analyze(&patch.parse().unwrap(), &instrument().catalog).unwrap();
+
+  assert_eq!(analyzed.ranges.inputs["adsr_0.sustain"], range(0.0, 1.0));
+  assert_eq!(analyzed.warnings, []);
+}
+
+#[test]
+fn a_modulation_needs_both_offsets_and_a_source_with_a_range() {
+  let patch = |edge: &str| {
+    format!(
+      r#"{{ "nodes": [
+          {{ "id": "lfo_0", "kind": "module", "unit": "kahuna-std/sine" }},
+          {{ "id": "scale_0", "kind": "operator", "unit": "kahuna-std/scale-offset" }},
+          {{ "id": "adsr_0", "kind": "module", "unit": "kahuna-std/adsr" }}
+        ], "edges": [
+          {{ "from": "lfo_0.out", "to": "scale_0.input" }},
+          {edge}
+        ], "defaults": {{ "lfo_0.frequency": 2, "adsr_0.gate": true, "adsr_0.sustain": 0.7, "scale_0.scale": 0 }} }}"#
+    )
+  };
+
+  let missing = errors_of(&patch(r#"{ "from": "lfo_0.out", "to": "adsr_0.sustain", "low": 1 }"#));
+  let constant = errors_of(&patch(r#"{ "from": "scale_0.out", "to": "adsr_0.sustain", "low": 0, "high": 1 }"#));
+
+  assert!(missing[0].message.contains("needs a number as 'high'"), "{missing:?}");
+  assert_eq!(placed(&constant), [(DiagnosticCode::InvalidModulation, Some("adsr_0"), Some("sustain"))]);
+  assert!(constant[0].message.contains("its range is unknown"), "{constant:?}");
 }
 
 #[test]

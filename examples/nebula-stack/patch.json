@@ -238,17 +238,20 @@
     {
       "from": "morph_lfo_0.out",
       "to": "filter_0.low_pass_cutoff",
-      "amount": 600
+      "low": -600,
+      "high": 600
     },
     {
       "from": "timbre_env_0.envelope",
       "to": "filter_0.low_pass_cutoff",
-      "amount": 2500
+      "low": 0,
+      "high": 2500
     },
     {
       "from": "morph_lfo_0.out",
       "to": "square_0.pulse_width",
-      "amount": 0.3
+      "low": -0.3,
+      "high": 0.3
     }
   ],
   "defaults": {

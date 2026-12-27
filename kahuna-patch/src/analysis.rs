@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use crate::catalog::{Arity, CallStyle, PortSpec, UnitCatalog, UnitSpec, ValueKind, ValueRange, ValueType};
-use crate::diagnostics::{Diagnostic, DiagnosticCode, Diagnostics, Severity};
+use crate::diagnostics::{EdgeLocation, Diagnostic, DiagnosticCode, Diagnostics, Severity};
 use crate::patch_graph::{DefaultValue, Edge, InterfaceKind, Node, PatchGraph, PlacedNode, PortRef};
 use crate::ranges::{derive_ranges, range_warnings, PortRanges};
 
@@ -79,11 +79,27 @@ pub enum Constant {
   Bool(bool),
 }
 
-/// An edge with an `amount`: its source times the amount is added to the value of the port.
+/// An edge with `low` and `high`: its source, mapped from its range onto `low` to `high`, is added to the
+/// value of the port.
 #[derive(Debug, Clone)]
 pub struct Modulation {
   pub source: BufferRef,
-  pub amount: f32,
+  pub low: f32,
+  pub high: f32,
+  /// The values of the source, which `low` and `high` stand for; derived once all nodes are analysed.
+  pub source_range: [f32; 2],
+}
+
+impl Modulation {
+  /// The modulation adds `offset + scale * source`.
+  pub fn offset(&self) -> f32 {
+    self.low - self.source_range[0] * self.scale()
+  }
+
+  pub fn scale(&self) -> f32 {
+    let [smallest, largest] = self.source_range;
+    (self.high - self.low) / (largest - smallest)
+  }
 }
 
 #[derive(Debug, Clone)]
@@ -172,6 +188,10 @@ pub fn analyze(graph: &PatchGraph, catalog: &dyn UnitCatalog) -> Result<Analyzed
 
   if analysis.diagnostics.iter().all(|diagnostic| diagnostic.severity == Severity::Warning) {
     let ranges = derive_ranges(&analysis.nodes);
+    let unmapped = map_modulation_sources(&mut analysis.nodes, &ranges);
+    if !unmapped.is_empty() {
+      return Err(Diagnostics([analysis.diagnostics, unmapped].concat()));
+    }
     let warnings = [analysis.diagnostics, range_warnings(&analysis.nodes, &ranges)].concat();
     Ok(AnalyzedPatch { nodes: analysis.nodes, warnings, ranges })
   } else {
@@ -499,7 +519,7 @@ fn resolve_input(
   let has_patch_default = constant.is_some();
   let constant = constant.and_then(|constant| constant.map_err(|error| diagnostics.push(error)).ok());
 
-  let (modulating, feeding): (Vec<_>, Vec<_>) = edges.into_iter().partition(|(edge, _)| edge.amount.is_some());
+  let (modulating, feeding): (Vec<_>, Vec<_>) = edges.into_iter().partition(|(edge, _)| edge.is_modulation());
   let mut known = feeding
     .iter()
     .filter_map(|(edge, source)| {
@@ -526,7 +546,7 @@ fn resolve_input(
   }
 }
 
-/// The edges with an `amount` to a port. Only `f32` parameters of modules can be modulated, by `f32` signals
+/// The modulations of a port. Only `f32` parameters of modules can be modulated, by `f32` signals
 /// and parameters, and the port needs a value to start from: a connection or a default of the patch.
 fn resolve_modulations(
   node_id: &str,
@@ -543,7 +563,7 @@ fn resolve_modulations(
   let error = |message: String| Diagnostic::new(DiagnosticCode::InvalidModulation, message).at_port(node_id, &port.name);
 
   if !(is_module && port.kind == ValueKind::Parameter && port.arity != Arity::Variadic && port.value_type.matches(&ValueType::f32())) {
-    diagnostics.push(error(format!("'{target}' cannot be modulated: an amount is for the f32 parameter inputs of modules")));
+    diagnostics.push(error(format!("'{target}' cannot be modulated: 'low' and 'high' are for the f32 parameter inputs of modules")));
     return Vec::new();
   }
   if !has_start_value {
@@ -579,12 +599,42 @@ fn modulation(target: &str, edge: &Edge, source: &BufferRef) -> Result<Modulatio
   if edge.to.index.is_some() {
     return Err(format!("input '{target}' is not indexed"));
   }
-  let amount = edge
-    .amount
-    .as_ref()
-    .and_then(|amount| amount.as_f64())
-    .ok_or_else(|| format!("the amount of the edge to '{target}' is not a number"))?;
-  Ok(Modulation { source: source.clone(), amount: amount as f32 })
+  let offset = |name: &str, value: &Option<serde_json::Number>| {
+    let value = value.as_ref().and_then(|value| value.as_f64());
+    value.map(|value| value as f32).ok_or_else(|| format!("the modulation of '{target}' needs a number as '{name}'"))
+  };
+  Ok(Modulation {
+    source: source.clone(),
+    low: offset("low", &edge.low)?,
+    high: offset("high", &edge.high)?,
+    source_range: [0.0, 1.0],
+  })
+}
+
+/// `low` and `high` say what the ends of a source's range add, so the source needs a range with both ends.
+fn map_modulation_sources(nodes: &mut [AnalyzedNode], ranges: &PortRanges) -> Vec<Diagnostic> {
+  let mut errors = Vec::new();
+  for node in nodes {
+    for input in &mut node.inputs {
+      for modulation in &mut input.modulations {
+        let source = format!("{}.{}", modulation.source.node_id, modulation.source.port_name);
+        match ranges.outputs.get(&source).map(|range| range.0) {
+          Some([Some(smallest), Some(largest)]) if (smallest as f32) < (largest as f32) => {
+            modulation.source_range = [smallest as f32, largest as f32];
+          }
+          _ => {
+            let target = format!("{}.{}", node.id, input.port.name);
+            let message = format!(
+              "'{source}' cannot modulate '{target}': its range is unknown, so nothing says what 'low' and 'high' stand for"
+            );
+            let error = Diagnostic::new(DiagnosticCode::InvalidModulation, message).at_port(&node.id, &input.port.name);
+            errors.push(Diagnostic { edge: Some(EdgeLocation { from: source, to: target }), ..error });
+          }
+        }
+      }
+    }
+  }
+  errors
 }
 
 /// Only modules and value operators take defaults: the inputs of the other nodes are events or lanes.

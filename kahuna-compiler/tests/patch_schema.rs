@@ -69,7 +69,7 @@ fn invalid_patches_do_not_fit_the_schema() {
         ("a port reference without a dot", json!({ "nodes": [], "edges": [edge("a_0", "b_0.in")] })),
         ("a port reference with a space", json!({ "nodes": [], "edges": [edge("a 0.out", "b_0.in")] })),
         ("a port reference with an index that is not a number", json!({ "nodes": [], "edges": [edge("a_0.out", "b_0.in[x]")] })),
-        ("an amount that is a string", json!({ "nodes": [], "edges": [{ "from": "a_0.out", "to": "b_0.in", "amount": "half" }] })),
+        ("an offset that is a string", json!({ "nodes": [], "edges": [{ "from": "a_0.out", "to": "b_0.in", "low": "half" }] })),
         ("a default for something that is not a port", json!({ "nodes": [], "defaults": { "adsr_0": 1.0 } })),
         ("a default of a port with an index", json!({ "nodes": [], "defaults": { "mult_0.in[0]": 1.0 } })),
         ("a default that is a string", json!({ "nodes": [], "defaults": { "adsr_0.release": "long" } })),

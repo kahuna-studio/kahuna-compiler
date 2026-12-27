@@ -1,4 +1,4 @@
-use kahuna_patch::analysis::{rust_name, AnalyzedNode, AnalyzedPatch, Behavior, BufferRef, Connection, Constant, Domain, MergeMode, ResolvedInput};
+use kahuna_patch::analysis::{Modulation, rust_name, AnalyzedNode, AnalyzedPatch, Behavior, BufferRef, Connection, Constant, Domain, MergeMode, ResolvedInput};
 use kahuna_patch::catalog::{Arity, CallStyle, UnitSpec, ValueKind};
 use eyre::{bail, ensure, eyre, Result, WrapErr};
 use proc_macro2::{Ident, TokenStream};
@@ -638,22 +638,39 @@ fn module_input_argument(input: &ResolvedInput, consumer: &Domain) -> TokenStrea
   }
 }
 
-/// `start + amount * source + ..`, with the value of a signal at the start of the block.
+/// `start + offset + scale * source + ..`, limited to the range of the port, with the value of a signal at
+/// the start of the block.
 fn modulated_value(input: &ResolvedInput, consumer: &Domain) -> TokenStream {
   let start = match (input.connections.first(), input.default) {
     (Some(connection), _) => read_expression(&connection.source, consumer),
     (None, Some(default)) => constant_expression(default),
     (None, None) => unreachable!("a modulated input has a start value, which the analysis checks"),
   };
-  let modulations = input.modulations.iter().map(|modulation| {
-    let amount = modulation.amount;
-    let value = read_expression(&modulation.source, consumer);
-    match modulation.source.kind {
-      ValueKind::Signal => quote!(+ (#amount) * (#value).first().copied().unwrap_or_default()),
-      _ => quote!(+ (#amount) * #value),
-    }
-  });
-  quote!((#start #(#modulations)*))
+  let modulations = input.modulations.iter().map(|modulation| modulation_term(modulation, consumer));
+  let sum = quote!((#start #(#modulations)*));
+  let [minimum, maximum] = input.port.range.map_or([None, None], |range| range.0).map(|bound| bound.map(|bound| bound as f32));
+  let raised = match minimum {
+    Some(minimum) => quote!(#sum.max(#minimum)),
+    None => sum,
+  };
+  match maximum {
+    Some(maximum) => quote!(#raised.min(#maximum)),
+    None => raised,
+  }
+}
+
+fn modulation_term(modulation: &Modulation, consumer: &Domain) -> TokenStream {
+  let (offset, scale) = (modulation.offset(), modulation.scale());
+  let value = read_expression(&modulation.source, consumer);
+  let value = match modulation.source.kind {
+    ValueKind::Signal => quote!((#value).first().copied().unwrap_or_default()),
+    _ => value,
+  };
+  if offset == 0.0 {
+    quote!(+ (#scale) * #value)
+  } else {
+    quote!(+ ((#offset) + (#scale) * #value))
+  }
 }
 
 fn constant_expression(constant: Constant) -> TokenStream {
@@ -1358,14 +1375,14 @@ mod tests {
 
   #[test]
   fn a_modulation_is_added_to_the_connection_of_the_port() {
-    let json = with_edges(SINE_PATCH, "{ \"from\": \"adsr_0.envelope\", \"to\": \"sine_osc_0.frequency\", \"amount\": 100 }");
+    let json = with_edges(SINE_PATCH, "{ \"from\": \"adsr_0.envelope\", \"to\": \"sine_osc_0.frequency\", \"low\": 0, \"high\": 100 }");
     let graph: PatchGraph = json.parse().unwrap();
 
     let source = generate_patch_source(&graph, std_catalog()).unwrap();
 
     assert!(contains_code(
       &source,
-      "(self.state.poly_0__freq_conv_0__out[lane] + (100f32) * (&self.state.poly_0__adsr_0__envelope.lane(lane)[..frames]).first().copied().unwrap_or_default())"
+      "(self.state.poly_0__freq_conv_0__out[lane] + (100f32) * (&self.state.poly_0__adsr_0__envelope.lane(lane)[..frames]).first().copied().unwrap_or_default()).max(0f32).min(20000f32)"
     ), "{source}");
   }
 
@@ -1374,8 +1391,8 @@ mod tests {
     let json = with_defaults(
       &with_edges(
         SINE_PATCH,
-        "{ \"from\": \"freq_conv_0.out\", \"to\": \"adsr_0.attack\", \"amount\": 0.001 },
-    { \"from\": \"freq_conv_0.out\", \"to\": \"adsr_0.attack\", \"amount\": -0.5 }",
+        "{ \"from\": \"freq_conv_0.out\", \"to\": \"adsr_0.attack\", \"low\": 0, \"high\": 20 },
+    { \"from\": \"freq_conv_0.out\", \"to\": \"adsr_0.attack\", \"low\": 0, \"high\": -10000 }",
       ),
       "\"adsr_0.attack\": 0.5",
     );
@@ -1385,13 +1402,13 @@ mod tests {
 
     assert!(contains_code(
       &source,
-      "Some((0.5f32 + (0.001f32) * self.state.poly_0__freq_conv_0__out[lane] + (-0.5f32) * self.state.poly_0__freq_conv_0__out[lane]))"
+      "Some((0.5f32 + (0.001f32) * self.state.poly_0__freq_conv_0__out[lane] + (-0.5f32) * self.state.poly_0__freq_conv_0__out[lane]).max(0f32))"
     ), "{source}");
   }
 
   #[test]
   fn rejects_a_modulation_without_a_value_to_start_from() {
-    let json = with_edges(SINE_PATCH, "{ \"from\": \"freq_conv_0.out\", \"to\": \"adsr_0.attack\", \"amount\": 1 }");
+    let json = with_edges(SINE_PATCH, "{ \"from\": \"freq_conv_0.out\", \"to\": \"adsr_0.attack\", \"low\": 0, \"high\": 1 }");
 
     assert!(
       error_of(&json).contains("'adsr_0.attack' is modulated but has no value to start from"),
@@ -1403,7 +1420,7 @@ mod tests {
   #[test]
   fn rejects_a_modulation_of_a_port_that_is_not_an_f32_parameter_of_a_module() {
     for target in ["adsr_0.gate", "mult_0.in[0]"] {
-      let json = with_edges(SINE_PATCH, &format!("{{ \"from\": \"freq_conv_0.out\", \"to\": \"{target}\", \"amount\": 1 }}"));
+      let json = with_edges(SINE_PATCH, &format!("{{ \"from\": \"freq_conv_0.out\", \"to\": \"{target}\", \"low\": 0, \"high\": 1 }}"));
 
       assert!(error_of(&json).contains("cannot be modulated"), "{target}: {}", error_of(&json));
     }
@@ -1412,7 +1429,7 @@ mod tests {
   #[test]
   fn rejects_a_modulation_by_events() {
     let json = with_defaults(
-      &with_edges(SINE_PATCH, "{ \"from\": \"poly_0.out\", \"to\": \"adsr_0.attack\", \"amount\": 1 }"),
+      &with_edges(SINE_PATCH, "{ \"from\": \"poly_0.out\", \"to\": \"adsr_0.attack\", \"low\": 0, \"high\": 1 }"),
       "\"adsr_0.attack\": 0.5",
     );
 

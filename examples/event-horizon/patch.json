@@ -304,17 +304,20 @@
     {
       "from": "bite_env_0.envelope",
       "to": "filter_0.low_pass_cutoff",
-      "amount": 3000
+      "low": 0,
+      "high": 3000
     },
     {
       "from": "sweep_lfo_0.out",
       "to": "filter_0.low_pass_cutoff",
-      "amount": 500
+      "low": -500,
+      "high": 500
     },
     {
       "from": "sweep_lfo_0.out",
       "to": "square_0.pulse_width",
-      "amount": 0.25
+      "low": -0.25,
+      "high": 0.25
     }
   ],
   "defaults": {

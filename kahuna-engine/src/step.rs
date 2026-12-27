@@ -48,11 +48,20 @@ pub(crate) struct LaneCall {
     pub modulations: Vec<Modulation>,
 }
 
-/// `start + amount * source + ..` for one lane of a modulated `f32` parameter.
+/// `start + offset + scale * source + ..`, limited to the range of the port, for one lane of a modulated `f32` parameter.
 pub(crate) struct Modulation {
     pub target: Source,
     pub start: Source,
-    pub offsets: Vec<(f32, Source)>,
+    pub terms: Vec<Term>,
+    pub minimum: Option<f32>,
+    pub maximum: Option<f32>,
+}
+
+/// What one modulation adds: `offset + scale * source`.
+pub(crate) struct Term {
+    pub offset: f32,
+    pub scale: f32,
+    pub source: Source,
 }
 
 /// Combines the lanes of a region, once for every lane of the regions around it.
@@ -123,10 +132,12 @@ impl Modulation {
     fn apply(&self, wires: &mut [Wire], frames: usize) {
         let (earlier, rest) = wires.split_at_mut(self.target.wire);
         let start = block_value(earlier, self.start, frames);
-        let value = self
-            .offsets
+        let sum = self
+            .terms
             .iter()
-            .fold(start, |value, (amount, source)| value + amount * block_value(earlier, *source, frames));
+            .fold(start, |value, term| value + (term.offset + term.scale * block_value(earlier, term.source, frames)));
+        let raised = self.minimum.map_or(sum, |minimum| sum.max(minimum));
+        let value = self.maximum.map_or(raised, |maximum| raised.min(maximum));
         rest[0].parameters_mut::<f32>()[self.target.lane] = value;
     }
 }
