@@ -6,5 +6,6 @@ pub mod analysis;
 pub mod catalog;
 pub mod diagnostics;
 pub mod instrument;
+mod operator_ranges;
 pub mod patch_graph;
 pub mod ranges;

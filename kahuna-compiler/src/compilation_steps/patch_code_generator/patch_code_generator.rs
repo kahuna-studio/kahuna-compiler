@@ -1474,7 +1474,7 @@ mod tests {
   }
 
   fn unit(type_path: &str, call_style: CallStyle, inputs: Vec<PortSpec>, outputs: Vec<PortSpec>) -> UnitSpec {
-    UnitSpec { short_name: String::new(), type_path: type_path.to_string(), call_style, inputs, outputs }
+    UnitSpec { short_name: String::new(), type_path: type_path.to_string(), call_style, inputs, outputs, range_rule: None }
   }
 
   /// Types a library can define: parameters of `Color` and `Shade`, signals of `Frame`, events of `Note`.

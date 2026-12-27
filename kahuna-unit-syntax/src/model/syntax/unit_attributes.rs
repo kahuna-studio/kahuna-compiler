@@ -1,5 +1,5 @@
 use proc_macro2::TokenStream;
-use syn::LitStr;
+use syn::{Expr, LitStr};
 use syn::parse::Parser;
 use crate::is_valid_unit_id;
 
@@ -9,6 +9,8 @@ pub struct UnitAttributes {
   pub id: Option<LitStr>,
   /// Value operators only: the name of the variadic port the function is folded over.
   pub fold: Option<LitStr>,
+  /// Value operators only: the rule for the range of the output, see `RangeRule`.
+  pub range: Option<Expr>,
 }
 
 impl UnitAttributes {
@@ -28,8 +30,11 @@ impl UnitAttributes {
       } else if meta.path.is_ident("fold") {
         attributes.fold = Some(meta.value()?.parse()?);
         Ok(())
+      } else if meta.path.is_ident("range") {
+        attributes.range = Some(meta.value()?.parse()?);
+        Ok(())
       } else {
-        Err(meta.error("unknown key; expected `id` or `fold`"))
+        Err(meta.error("unknown key; expected `id`, `fold` or `range`"))
       }
     });
     parser.parse2(tokens)?;

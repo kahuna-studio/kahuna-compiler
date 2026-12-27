@@ -43,6 +43,8 @@ pub fn kahuna_region(attribute: TokenStream, item: TokenStream) -> TokenStream {
     }
 }
 
+/// A pure function as a unit. `range = ..` states how the range of the result follows from those of the
+/// inputs, e.g. `range = a + b`.
 #[proc_macro_attribute]
 pub fn kahuna_value_operator(attribute: TokenStream, item: TokenStream) -> TokenStream {
     match expand_value_operator(attribute.into(), item.into()) {

@@ -508,7 +508,13 @@
           "name": "out",
           "value_type": "f32"
         }
-      ]
+      ],
+      "range_rule": {
+        "multiply": [
+          "left",
+          "right"
+        ]
+      }
     },
     {
       "id": "add",
@@ -527,7 +533,13 @@
           "name": "out",
           "value_type": "f32"
         }
-      ]
+      ],
+      "range_rule": {
+        "add": [
+          "left",
+          "right"
+        ]
+      }
     },
     {
       "id": "subtract",
@@ -551,7 +563,17 @@
           "name": "out",
           "value_type": "f32"
         }
-      ]
+      ],
+      "range_rule": {
+        "subtract": [
+          {
+            "port": "a"
+          },
+          {
+            "port": "b"
+          }
+        ]
+      }
     },
     {
       "id": "invert",
@@ -569,7 +591,12 @@
           "name": "out",
           "value_type": "f32"
         }
-      ]
+      ],
+      "range_rule": {
+        "negate": {
+          "port": "input"
+        }
+      }
     },
     {
       "id": "scale-offset",
@@ -605,7 +632,24 @@
           "name": "out",
           "value_type": "f32"
         }
-      ]
+      ],
+      "range_rule": {
+        "add": [
+          {
+            "multiply": [
+              {
+                "port": "input"
+              },
+              {
+                "port": "scale"
+              }
+            ]
+          },
+          {
+            "port": "offset"
+          }
+        ]
+      }
     },
     {
       "id": "min",
@@ -624,7 +668,13 @@
           "name": "out",
           "value_type": "f32"
         }
-      ]
+      ],
+      "range_rule": {
+        "min": [
+          "left",
+          "right"
+        ]
+      }
     },
     {
       "id": "max",
@@ -643,7 +693,13 @@
           "name": "out",
           "value_type": "f32"
         }
-      ]
+      ],
+      "range_rule": {
+        "max": [
+          "left",
+          "right"
+        ]
+      }
     },
     {
       "id": "clamp",
@@ -675,7 +731,38 @@
           "name": "out",
           "value_type": "f32"
         }
-      ]
+      ],
+      "range_rule": {
+        "min": [
+          {
+            "max": [
+              {
+                "port": "input"
+              },
+              {
+                "min": [
+                  {
+                    "port": "low"
+                  },
+                  {
+                    "port": "high"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "max": [
+              {
+                "port": "low"
+              },
+              {
+                "port": "high"
+              }
+            ]
+          }
+        ]
+      }
     },
     {
       "id": "greater",
@@ -810,7 +897,17 @@
           "name": "out",
           "value_type": "f32"
         }
-      ]
+      ],
+      "range_rule": {
+        "hull": [
+          {
+            "port": "a"
+          },
+          {
+            "port": "b"
+          }
+        ]
+      }
     },
     {
       "id": "select",
@@ -842,7 +939,14 @@
           "name": "out",
           "value_type": "T"
         }
-      ]
+      ],
+      "range_rule": {
+        "hull": [
+          {
+            "port": "inputs"
+          }
+        ]
+      }
     }
   ],
   "enums": [

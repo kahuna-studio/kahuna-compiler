@@ -4,13 +4,14 @@
 //! calls the function once per sample; whether a port carries a signal or a parameter follows from
 //! what is connected, so it is never declared here.
 
+use syn::ext::IdentExt;
 use syn::{
     Attribute, Expr, FnArg, GenericParam, Ident, ItemFn, LitStr, Pat, PatType, ReturnType, Type, TypeReference,
 };
 
 pub(crate) use crate::model::declaration::operator_declaration::OperatorDeclaration;
 pub(crate) use crate::model::declaration::operator_port::{OperatorPort, OperatorPortType};
-use crate::{Direction, LiteralValue, PortRange, UnitAttributes, UnitKind};
+use crate::{Direction, LiteralValue, PortRange, RangeRule, UnitAttributes, UnitKind};
 
 /// The name of a value operator's output port.
 pub const OUTPUT_PORT: &str = "out";
@@ -49,6 +50,12 @@ pub fn parse_value_operator(function: &ItemFn, attributes: &UnitAttributes) -> s
         ));
     }
 
+    let range_rule = attributes
+        .range
+        .as_ref()
+        .map(|expression| range_rule(function, expression, &ports, &output_type, attributes.fold.is_some()))
+        .transpose()?;
+
     ports.push(OperatorPort {
         direction: Direction::Output,
         identifier: Ident::new(OUTPUT_PORT, signature.ident.span()),
@@ -66,6 +73,7 @@ pub fn parse_value_operator(function: &ItemFn, attributes: &UnitAttributes) -> s
         type_parameters,
         ports,
         fold: attributes.fold.is_some(),
+        range_rule,
     })
 }
 
@@ -130,6 +138,40 @@ fn folded_input(
         min_connections: Some(FOLD_MIN_CONNECTIONS),
         default_value: None,
         range: None,
+    })
+}
+
+/// The names a rule can use are those of the numeric inputs; for a folded operator, those of its two
+/// parameters, since its port stands for any number of values.
+fn range_rule(
+    function: &ItemFn,
+    expression: &Expr,
+    inputs: &[OperatorPort],
+    output_type: &OperatorPortType,
+    fold: bool,
+) -> syn::Result<RangeRule> {
+    if *output_type == OperatorPortType::Bool {
+        return Err(syn::Error::new_spanned(expression, "a `bool` output has no range"));
+    }
+    let operands = function
+        .sig
+        .inputs
+        .iter()
+        .filter_map(|argument| match typed(argument).ok()?.pat.as_ref() {
+            Pat::Ident(pattern) => Some(&pattern.ident),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+
+    RangeRule::parse(expression, &|name| {
+        if fold {
+            let position = operands.iter().position(|operand| *operand == name)?;
+            return Some(if position == 0 { RangeRule::Left } else { RangeRule::Right });
+        }
+        inputs
+            .iter()
+            .any(|port| port.identifier == *name && port.port_type != OperatorPortType::Bool)
+            .then(|| RangeRule::Port(name.unraw().to_string()))
     })
 }
 
@@ -312,6 +354,29 @@ mod tests {
     }
 
     #[test]
+    fn reads_the_range_rule_of_the_output() {
+        let port = |name: &str| Box::new(RangeRule::Port(name.to_string()));
+        let operator = parse(
+            "range = input * scale + 1",
+            "fn f(input: f32, scale: f32) -> f32 { input * scale + 1.0 }",
+        )
+        .unwrap();
+        let one = RangeRule::Fixed(PortRange { low: Some(1.0), high: Some(1.0) });
+
+        assert_eq!(
+            operator.range_rule,
+            Some(RangeRule::Add(Box::new(RangeRule::Multiply(port("input"), port("scale"))), Box::new(one)))
+        );
+    }
+
+    #[test]
+    fn the_parameters_of_a_folded_operator_are_its_operands() {
+        let operator = parse("fold = \"in\", range = max(a, b)", "fn f(a: f32, b: f32) -> f32 { a.max(b) }").unwrap();
+
+        assert_eq!(operator.range_rule, Some(RangeRule::Max(Box::new(RangeRule::Left), Box::new(RangeRule::Right))));
+    }
+
+    #[test]
     fn rejects_invalid_declarations() {
         for (attributes, function) in [
             ("fold = \"in\"", "fn f(a: f32, b: f32, c: f32) -> f32 { a }"),
@@ -323,6 +388,11 @@ mod tests {
             ("", "fn f(#[input(default = 1.0)] a: &[f32]) -> f32 { a[0] }"),
             ("", "fn f(#[input(min = 2)] a: f32) -> f32 { a }"),
             ("", "fn f(#[input(range = 1.0..=0.0)] a: f32) -> f32 { a }"),
+            ("range = b", "fn f(a: f32) -> f32 { a }"),
+            ("range = a / a", "fn f(a: f32) -> f32 { a }"),
+            ("range = min(a)", "fn f(a: f32) -> f32 { a }"),
+            ("range = a", "fn f(a: f32) -> bool { a > 0.0 }"),
+            ("range = gate", "fn f(gate: bool) -> f32 { 0.0 }"),
         ] {
             assert!(parse(attributes, function).is_err(), "{function}");
         }

@@ -1,3 +1,4 @@
+use kahuna_patch::catalog::RangeRule;
 use serde::{Deserialize, Serialize};
 
 /// Lives at the root of a unit library, next to its Cargo.toml.
@@ -41,6 +42,9 @@ pub struct UnitEntry {
   #[serde(default, skip_serializing_if = "is_false")]
   pub fold: bool,
   pub ports: Vec<PortEntry>,
+  /// Value operators only: how the range of `out` follows from the ranges of the inputs.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub range_rule: Option<RangeRule>,
 }
 
 fn is_false(value: &bool) -> bool {

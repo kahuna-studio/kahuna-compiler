@@ -132,6 +132,30 @@ pub struct UnitSpec {
   pub call_style: CallStyle,
   pub inputs: Vec<PortSpec>,
   pub outputs: Vec<PortSpec>,
+  /// Value operators only: how the range of the output follows from those of the inputs.
+  pub range_rule: Option<RangeRule>,
+}
+
+/// The interval counterpart of a value operator: it takes ranges where the operator takes values.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RangeRule {
+  /// The range of an input; of all its connections together if it takes several.
+  Port(String),
+  /// The first operand of a folded operator.
+  Left,
+  /// The second operand of a folded operator.
+  Right,
+  /// A range that does not depend on the inputs.
+  Fixed(ValueRange),
+  Negate(Box<RangeRule>),
+  Add(Box<RangeRule>, Box<RangeRule>),
+  Subtract(Box<RangeRule>, Box<RangeRule>),
+  Multiply(Box<RangeRule>, Box<RangeRule>),
+  Min(Box<RangeRule>, Box<RangeRule>),
+  Max(Box<RangeRule>, Box<RangeRule>),
+  /// Everything any of the ranges covers.
+  Hull(Vec<RangeRule>),
 }
 
 /// The compiler writes the catalog into hosts that analyse patches themselves, so it can be serialized.

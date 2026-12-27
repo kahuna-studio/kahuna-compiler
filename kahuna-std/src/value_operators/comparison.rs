@@ -1,11 +1,11 @@
 use kahuna_unit::kahuna_value_operator;
 
-#[kahuna_value_operator(fold = "in")]
+#[kahuna_value_operator(fold = "in", range = min(a, b))]
 pub fn min(a: f32, b: f32) -> f32 {
     a.min(b)
 }
 
-#[kahuna_value_operator(fold = "in")]
+#[kahuna_value_operator(fold = "in", range = max(a, b))]
 pub fn max(a: f32, b: f32) -> f32 {
     a.max(b)
 }
@@ -13,7 +13,7 @@ pub fn max(a: f32, b: f32) -> f32 {
 /// Limits the input to the range between `low` and `high`: values beyond are set to the nearer
 /// bound (hard clipping). If `low` is above `high`, the two are swapped, so modulating the bounds
 /// can never fail.
-#[kahuna_value_operator]
+#[kahuna_value_operator(range = min(max(input, min(low, high)), max(low, high)))]
 pub fn clamp(
     input: f32,
     #[input(default = -1.0)] low: f32,

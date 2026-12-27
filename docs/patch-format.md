@@ -110,24 +110,43 @@ The signals of `audio_in` and `audio_out` have the range -1 to 1.
 
 Ranges don't decide what connects, and nothing on a cable is clamped or rescaled: a sum of audio signals can exceed 1.
 
+The output of a value operator has no declared range. The operator states how it follows from the ranges of its inputs,
+in the `range` argument of its attribute, e.g. `#[kahuna_value_operator(range = input * scale + offset)]`:
+
+| In the rule                              | Stands for                                                        |
+|------------------------------------------|-------------------------------------------------------------------|
+| the name of a numeric input              | the values of the input, of all its cables if it takes several    |
+| a number, or `-1.0..=1.0`, `0.0..`       | exactly these values                                              |
+| `a + b`, `a - b`, `a * b`, `-a`          | all results of the calculation on the values of both sides        |
+| `min(a, b)`, `max(a, b)`                 | all results of the minimum or maximum                             |
+| `hull(a, b, ..)`                         | everything any of them covers, as for a crossfade                 |
+
+In a folded operator the names are those of its two parameters, and the rule is applied from cable to cable like the
+function. A fixed range is for a function that the other forms cannot describe. Nothing checks that the rule matches the
+function.
+
 ### Derived ranges
 
 From the ranges of the units, the analysis derives which values can arrive at each port of a patch:
 
-| Port                                  | Values                                                                |
-|---------------------------------------|-----------------------------------------------------------------------|
-| Output of a unit or of `audio_in`     | the range of the port                                                 |
-| Output of a merge with `average`      | those of its input                                                    |
-| Output of a merge with `sum`          | those of its input times the lanes of its region                      |
-| Input with a cable                    | those of the source                                                   |
-| Input without a cable                 | the one value in `defaults`, else the default of the unit             |
-| Modulated input                       | the start value plus, for every modulation, `amount` times the source |
+| Port                                                | Values                                                                |
+|-----------------------------------------------------|-----------------------------------------------------------------------|
+| Output of a module, converter, region or `audio_in` | the range of the port                                                 |
+| Output of a value operator                          | its rule, applied to the values of its inputs                         |
+| Output of a merge with `average`                    | those of its input                                                    |
+| Output of a merge with `sum`                        | those of its input times the lanes of its region                      |
+| Input with a cable                                  | those of the source                                                   |
+| Input without a cable                               | the one value in `defaults`, else the default of the unit             |
+| Modulated input                                     | the start value plus, for every modulation, `amount` times the source |
 
 An open side stays open, and a negative `amount` swaps the sides of the source. The values of a port are unknown if
-its unit declares no range for it, as for most operators, and so is everything derived from them: a modulated input
-whose start value or one of whose sources is unknown, or a merge of unknown values.
+its unit declares no range for it, or an operator no rule, and so is everything derived from them: a modulated input
+whose start value or one of whose sources is unknown, or a merge of unknown values. An operator can still give known
+values from an unknown input: what `clamp` gives lies between its bounds.
 
-An input that is fed or modulated beyond its range is a [warning](#diagnostics). Unknown values are not.
+An input that is fed or modulated beyond its range is a [warning](#diagnostics). Unknown values are not, and neither is
+what value operators calculate, directly or through a merge: the bounds of their results are the extremes of all
+combinations, which e.g. a pitch ratio times a frequency never gets near.
 
 ## Rules the compiler checks
 

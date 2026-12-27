@@ -8,8 +8,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use eyre::{bail, eyre, Result, WrapErr};
+use kahuna_patch::catalog::{RangeRule, ValueRange};
 use kahuna_unit_syntax::{
-  parse_enum, parse_unit, parse_value_operator, Direction, LiteralValue, PortConfiguration, UnitAttributes,
+  parse_enum, parse_unit, parse_value_operator, Direction, LiteralValue, PortConfiguration, RangeRule as SyntaxRule, UnitAttributes,
   UnitKind as DeclaredKind, ENUM_MARKER,
 };
 use kahuna_unit_syntax::PortRange;
@@ -166,6 +167,7 @@ fn read_unit(
     type_parameters: vec![],
     fold: false,
     ports: unit.ports.iter().map(port_entry).collect(),
+    range_rule: None,
   })
 }
 
@@ -205,7 +207,25 @@ fn read_value_operator(
     type_parameters: operator.type_parameters.iter().map(ToString::to_string).collect(),
     fold: operator.fold,
     ports: operator.ports.iter().map(value_operator_port_entry).collect(),
+    range_rule: operator.range_rule.as_ref().map(range_rule_entry),
   })
+}
+
+fn range_rule_entry(rule: &SyntaxRule) -> RangeRule {
+  let entry = |rule: &SyntaxRule| Box::new(range_rule_entry(rule));
+  match rule {
+    SyntaxRule::Port(name) => RangeRule::Port(name.clone()),
+    SyntaxRule::Left => RangeRule::Left,
+    SyntaxRule::Right => RangeRule::Right,
+    SyntaxRule::Fixed(range) => RangeRule::Fixed(ValueRange(range.bounds())),
+    SyntaxRule::Negate(operand) => RangeRule::Negate(entry(operand)),
+    SyntaxRule::Add(left, right) => RangeRule::Add(entry(left), entry(right)),
+    SyntaxRule::Subtract(left, right) => RangeRule::Subtract(entry(left), entry(right)),
+    SyntaxRule::Multiply(left, right) => RangeRule::Multiply(entry(left), entry(right)),
+    SyntaxRule::Min(left, right) => RangeRule::Min(entry(left), entry(right)),
+    SyntaxRule::Max(left, right) => RangeRule::Max(entry(left), entry(right)),
+    SyntaxRule::Hull(operands) => RangeRule::Hull(operands.iter().map(range_rule_entry).collect()),
+  }
 }
 
 fn port_entry(port: &PortConfiguration) -> PortEntry {

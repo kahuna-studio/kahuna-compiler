@@ -328,6 +328,7 @@ fn unit_spec(unit: &UnitEntry, extern_name: &str, short_name: &str) -> Result<Un
     call_style,
     inputs: inputs.into_iter().map(port_spec).collect::<Result<_>>()?,
     outputs: outputs.into_iter().map(port_spec).collect::<Result<_>>()?,
+    range_rule: unit.range_rule.clone(),
   })
 }
 

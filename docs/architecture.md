@@ -211,8 +211,13 @@ rejected: they would need converters between ports that only differ in the value
 by hand is checked against the range: a unit's `default` outside it is an error of the shared parser, a value in the
 `defaults` of a patch only a warning, since nothing is clamped and the patch still says what was meant. What arrives
 over cables and modulations is derived by the analysis (`kahuna-patch/src/ranges.rs`) and is a warning too, for every
-input with a range. A value that is unknown, as after an operator, raises none, or every `multiply` would. See
-[patch format](patch-format.md#ranges).
+input with a range. A value that is unknown raises none, and neither does one that value operators calculate: the bounds
+of `frequency * ratio` reach far beyond what a patch plays. See [patch format](patch-format.md#ranges).
+
+**A value operator declares how its range follows from its inputs.** The analysis never runs the code of a unit, so it
+cannot find the range of a function by calling it, and reading it from the body would only work for the simplest ones.
+The rule in the attribute, e.g. `range = a + b`, is a small expression that manifests and the catalog carry and that
+`kahuna-patch/src/operator_ranges.rs` evaluates with intervals. It works the same for the operators of any library.
 
 **A port can carry any value type that may travel through a cable.** `Signal<T>`, `Parameter<T>` and `Event<T>` take
 the `T` the unit's author writes: a number, a bool, an enum, a struct such as a stereo frame. The rule is `Copy +

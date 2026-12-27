@@ -20,6 +20,7 @@ pub use crate::model::declaration::literal::{DefaultValue, LiteralValue};
 pub use crate::model::declaration::port_configuration::Direction as Direction;
 pub use crate::model::declaration::port_configuration::PortConfiguration as PortConfiguration;
 pub use crate::model::declaration::port_range::PortRange;
+pub use crate::model::declaration::range_rule::RangeRule;
 pub use crate::model::declaration::unit_declaration::UnitDeclaration as UnitDeclaration;
 pub use crate::model::declaration::unit_kind::UnitKind as UnitKind;
 pub use crate::model::syntax::unit_attributes::UnitAttributes as UnitAttributes;
@@ -29,6 +30,10 @@ pub fn parse_unit<'a>(kind: UnitKind, input: &'a DeriveInput, attributes: &UnitA
     assert!(!kind.is_operator(), "operators are functions; parse them with parse_value_operator");
     if let Some(fold) = &attributes.fold {
         return Err(syn::Error::new_spanned(fold, format!("`fold` only applies to #[{}]", UnitKind::ValueOperator.marker())));
+    }
+    if let Some(range) = &attributes.range {
+        let marker = UnitKind::ValueOperator.marker();
+        return Err(syn::Error::new_spanned(range, format!("`range` as an argument only applies to #[{marker}]")));
     }
     let Data::Struct(data) = &input.data else {
         return Err(syn::Error::new_spanned(input, format!("#[{marker}] only supports structs")));

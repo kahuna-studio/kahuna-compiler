@@ -187,23 +187,34 @@ fn a_sum_of_lanes_beyond_the_range_of_an_input_is_a_warning() {
 }
 
 #[test]
-fn what_an_operator_gives_is_unknown() {
+fn the_range_of_an_operator_follows_from_its_inputs() {
   let patch = r#"{ "nodes": [
+      { "id": "add_0", "kind": "operator", "unit": "kahuna-std/add" },
       { "id": "multiply_0", "kind": "operator", "unit": "kahuna-std/multiply" },
+      { "id": "scale_0", "kind": "operator", "unit": "kahuna-std/scale-offset" },
+      { "id": "clamp_0", "kind": "operator", "unit": "kahuna-std/clamp" },
       { "id": "audio_out_0", "kind": "interface", "interface": "audio_out" },
       { "id": "audio_in_0", "kind": "interface", "interface": "audio_in" }
     ], "edges": [
-      { "from": "audio_in_0.left", "to": "multiply_0.in[0]" },
-      { "from": "audio_in_0.right", "to": "multiply_0.in[1]" },
+      { "from": "audio_in_0.left", "to": "add_0.in[0]" },
+      { "from": "audio_in_0.right", "to": "add_0.in[1]" },
+      { "from": "audio_in_0.right", "to": "add_0.in[2]" },
+      { "from": "add_0.out", "to": "multiply_0.in[0]" },
+      { "from": "audio_in_0.left", "to": "multiply_0.in[1]" },
+      { "from": "multiply_0.out", "to": "scale_0.input" },
+      { "from": "scale_0.out", "to": "clamp_0.input" },
       { "from": "multiply_0.out", "to": "audio_out_0.left" },
-      { "from": "multiply_0.out", "to": "audio_out_0.right" }
-    ] }"#;
+      { "from": "clamp_0.out", "to": "audio_out_0.right" }
+    ], "defaults": { "scale_0.scale": -2, "scale_0.offset": 0.5 } }"#;
 
   let analyzed = analyze(&patch.parse().unwrap(), &instrument().catalog).unwrap();
 
-  assert_eq!(analyzed.ranges.inputs["multiply_0.in[1]"], range(-1.0, 1.0));
-  assert!(!analyzed.ranges.outputs.contains_key("multiply_0.out"));
-  assert!(!analyzed.ranges.inputs.contains_key("audio_out_0.left"));
+  assert_eq!(analyzed.ranges.outputs["add_0.out"], range(-3.0, 3.0));
+  assert_eq!(analyzed.ranges.outputs["multiply_0.out"], range(-3.0, 3.0));
+  assert_eq!(analyzed.ranges.outputs["scale_0.out"], range(-5.5, 6.5));
+  assert_eq!(analyzed.ranges.outputs["clamp_0.out"], range(-1.0, 1.0));
+  assert_eq!(analyzed.ranges.inputs["audio_out_0.left"], range(-3.0, 3.0));
+  // What operators calculate is not warned about.
   assert_eq!(analyzed.warnings, []);
 }
 

@@ -2,7 +2,7 @@ use kahuna_unit::kahuna_value_operator;
 
 /// Blends from `a` (position -1) over an equal mix (0) to `b` (1). Bipolar, so an LFO can sweep
 /// the whole range and the default sits in the middle. Positions beyond -1 or 1 are limited to them.
-#[kahuna_value_operator]
+#[kahuna_value_operator(range = hull(a, b))]
 pub fn crossfade(
     a: f32,
     b: f32,
@@ -15,7 +15,7 @@ pub fn crossfade(
 /// Passes one of its inputs through. The position from 0 to 1 is split evenly across the inputs,
 /// so an envelope or a knob can step through them however many are connected. Positions beyond
 /// 0 or 1 select the first or last input.
-#[kahuna_value_operator]
+#[kahuna_value_operator(range = hull(inputs))]
 pub fn select<T: Copy>(
     #[input(default = 0.0, range = 0.0..=1.0)] position: f32,
     #[input(min = 2)] inputs: &[T],

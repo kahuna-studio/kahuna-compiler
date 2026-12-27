@@ -1,29 +1,29 @@
 use kahuna_unit::kahuna_value_operator;
 
 /// Multiplies all inputs, e.g. a signal with an envelope (a VCA).
-#[kahuna_value_operator(fold = "in")]
+#[kahuna_value_operator(fold = "in", range = a * b)]
 pub fn multiply(a: f32, b: f32) -> f32 {
     a * b
 }
 
 /// Adds all inputs, e.g. to mix signals or to add modulation to a value.
-#[kahuna_value_operator(fold = "in")]
+#[kahuna_value_operator(fold = "in", range = a + b)]
 pub fn add(a: f32, b: f32) -> f32 {
     a + b
 }
 
-#[kahuna_value_operator]
+#[kahuna_value_operator(range = a - b)]
 pub fn subtract(a: f32, b: f32) -> f32 {
     a - b
 }
 
-#[kahuna_value_operator]
+#[kahuna_value_operator(range = -input)]
 pub fn invert(input: f32) -> f32 {
     -input
 }
 
 /// Scales and shifts a value; with a negative scale it inverts (an attenuverter).
-#[kahuna_value_operator]
+#[kahuna_value_operator(range = input * scale + offset)]
 pub fn scale_offset(
     input: f32,
     #[input(default = 1.0)] scale: f32,

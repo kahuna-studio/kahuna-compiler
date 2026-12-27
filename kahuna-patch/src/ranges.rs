@@ -2,13 +2,14 @@
 //! modulations and the values of unconnected ports. Nothing here changes what runs: a range is what a patch
 //! is expected to do, and no value is clamped to it.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::Serialize;
 
 use crate::analysis::{interface_ports, AnalyzedNode, Behavior, BufferRef, Constant, MergeMode, ResolvedInput};
-use crate::catalog::ValueRange;
+use crate::catalog::{CallStyle, ValueRange};
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
+use crate::operator_ranges::operator_range;
 use crate::patch_graph::InterfaceKind;
 
 /// The values that can arrive at the ports of a patch, by port: `filter_0.cutoff`, and `mult_0.in[1]` for one
@@ -27,18 +28,21 @@ pub fn derive_ranges(nodes: &[AnalyzedNode]) -> PortRanges {
     for input in &node.inputs {
       ranges.inputs.extend(input_ranges(&node.id, input, &ranges.outputs));
     }
-    let outputs = output_ranges(node, &region_lanes, &ranges.outputs);
+    let outputs = output_ranges(node, &region_lanes, &ranges);
     ranges.outputs.extend(outputs);
   }
   ranges
 }
 
 /// A warning for every input that is fed or modulated beyond its range. A value in the `defaults` of the
-/// patch is left out: it has its own warning.
+/// patch is left out: it has its own warning. So is what value operators calculate: the bounds of their
+/// results are the extremes of all combinations of their inputs, which e.g. a pitch ratio never gets near.
 pub fn range_warnings(nodes: &[AnalyzedNode], ranges: &PortRanges) -> Vec<Diagnostic> {
+  let calculated = calculated_outputs(nodes);
   nodes
     .iter()
     .flat_map(|node| node.inputs.iter().map(move |input| (node, input)))
+    .filter(|(_, input)| !sources(input).any(|source| calculated.contains(&key_of(source))))
     .flat_map(|(node, input)| input_warnings(&node.id, input, ranges))
     .collect()
 }
@@ -59,6 +63,30 @@ fn input_warnings(node_id: &str, input: &ResolvedInput, ranges: &PortRanges) -> 
       Some(Diagnostic::warning(DiagnosticCode::RangeExceeded, message).at_port(node_id, &input.port.name))
     })
     .collect()
+}
+
+/// The outputs of value operators, and of the merges of these.
+fn calculated_outputs(nodes: &[AnalyzedNode]) -> HashSet<String> {
+  let mut calculated = HashSet::new();
+  for node in nodes {
+    let is_calculated = match &node.behavior {
+      Behavior::Unit { spec } => matches!(spec.call_style, CallStyle::ValueOperator { .. }),
+      Behavior::Merge { .. } => {
+        node.inputs.iter().flat_map(sources).any(|source| calculated.contains(&key_of(source)))
+      }
+      _ => false,
+    };
+    if is_calculated {
+      calculated.extend(node.outputs.iter().map(key_of));
+    }
+  }
+  calculated
+}
+
+/// What feeds and modulates an input.
+fn sources(input: &ResolvedInput) -> impl Iterator<Item = &BufferRef> {
+  let connected = input.connections.iter().map(|connection| &connection.source);
+  connected.chain(input.modulations.iter().map(|modulation| &modulation.source))
 }
 
 /// The keys of an input in `PortRanges::inputs`: one per indexed connection, else one for the port.
@@ -100,8 +128,9 @@ fn input_ranges(node_id: &str, input: &ResolvedInput, outputs: &BTreeMap<String,
 fn output_ranges(
   node: &AnalyzedNode,
   region_lanes: &HashMap<&str, usize>,
-  outputs: &BTreeMap<String, ValueRange>,
+  ranges: &PortRanges,
 ) -> Vec<(String, ValueRange)> {
+  let PortRanges { inputs, outputs } = ranges;
   node
     .outputs
     .iter()
@@ -113,6 +142,9 @@ fn output_ranges(
           ports.into_iter().find(|port| port.name == buffer.port_name)?.range
         }
         Behavior::MidiIn | Behavior::MidiOut | Behavior::AudioOut => None,
+        Behavior::Unit { spec } if matches!(spec.call_style, CallStyle::ValueOperator { .. }) => {
+          operator_range(node, inputs, outputs).map(rounded)
+        }
         Behavior::Region { spec, .. } | Behavior::Unit { spec } => {
           spec.outputs.iter().find(|port| port.name == buffer.port_name)?.range
         }

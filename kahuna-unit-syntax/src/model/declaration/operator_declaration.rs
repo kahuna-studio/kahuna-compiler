@@ -1,5 +1,6 @@
 use proc_macro2::Ident;
 use crate::model::declaration::unit_kind::UnitKind;
+use crate::model::declaration::range_rule::RangeRule;
 use crate::operator::OperatorPort;
 
 pub struct OperatorDeclaration {
@@ -11,4 +12,6 @@ pub struct OperatorDeclaration {
   pub ports: Vec<OperatorPort>,
   /// The function takes two values and is applied pairwise over all connections of its one input.
   pub fold: bool,
+  /// The range of the output; unknown without one.
+  pub range_rule: Option<RangeRule>,
 }
