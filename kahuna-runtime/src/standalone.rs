@@ -2,9 +2,8 @@
 //! and waits for the keys that play the demo notes or quit.
 
 use crate::io_nodes::DeviceQuestions;
+use crate::terminal::{Key, RawTerminal};
 use crate::{audio, midi, selection, MidiPort, RunningInstrument, RuntimeConfig, RuntimeError};
-use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
-use crossterm::terminal;
 use std::io::{self, IsTerminal};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
@@ -33,10 +32,10 @@ pub(crate) fn device_questions() -> DeviceQuestions {
 /// Enter, Esc, `q` or Ctrl-C quit. Anywhere else, one line on stdin (or a closed stdin) quits.
 pub(crate) fn run_until_quit(instrument: &RunningInstrument, mut poll: impl FnMut() -> Option<String>) {
   if io::stdin().is_terminal()
-    && let Some(_raw_mode) = RawMode::enable()
+    && let Some(terminal) = RawTerminal::enable()
   {
     eprint!("[Kahuna] Running. Press Space to start playing notes, Enter to quit.\r\n");
-    listen_for_keys(instrument, &mut poll);
+    listen_for_keys(&terminal, instrument, &mut poll);
     return;
   }
   eprintln!("[Kahuna] Running. Press Enter to quit.");
@@ -76,26 +75,16 @@ fn ask(title: &str, names: &[String], default: usize) -> Option<String> {
   names.get(index).cloned()
 }
 
-fn listen_for_keys(instrument: &RunningInstrument, poll: &mut impl FnMut() -> Option<String>) {
+fn listen_for_keys(terminal: &RawTerminal, instrument: &RunningInstrument, poll: &mut impl FnMut() -> Option<String>) {
   loop {
     if let Some(message) = poll() {
       // In raw mode a line feed alone does not return to the start of the line.
       eprint!("{}\r\n", message.replace('\n', "\r\n"));
     }
-    match event::poll(POLL_INTERVAL) {
-      Ok(true) => {}
-      Ok(false) => continue,
-      Err(_) => return,
-    }
-    match event::read() {
-      Ok(Event::Key(key)) if key.kind == KeyEventKind::Press => match key.code {
-        KeyCode::Char(' ') => instrument.play_demo(),
-        KeyCode::Enter | KeyCode::Esc | KeyCode::Char('q') => return,
-        KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => return,
-        _ => {}
-      },
-      Ok(_) => {}
-      Err(_) => return,
+    match terminal.next_key(POLL_INTERVAL) {
+      Ok(Some(Key::PlayDemo)) => instrument.play_demo(),
+      Ok(Some(Key::Quit)) | Err(_) => return,
+      Ok(None) => {}
     }
   }
 }
@@ -111,20 +100,5 @@ fn wait_for_enter(poll: &mut impl FnMut() -> Option<String>) {
     if let Some(message) = poll() {
       eprintln!("{message}");
     }
-  }
-}
-
-/// The terminal delivers single key presses while this exists and is back to normal when it is dropped.
-struct RawMode;
-
-impl RawMode {
-  fn enable() -> Option<Self> {
-    terminal::enable_raw_mode().ok().map(|_| Self)
-  }
-}
-
-impl Drop for RawMode {
-  fn drop(&mut self) {
-    terminal::disable_raw_mode().ok();
   }
 }

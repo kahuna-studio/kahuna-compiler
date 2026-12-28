@@ -7,4 +7,11 @@ edition = "2024"
 kahuna-core = { path = "../kahuna-core" }
 cpal = "0.18.2"
 midir = "0.11.0"
+
+[target.'cfg(not(windows))'.dependencies]
 crossterm = "0.29.0"
+
+# Windows talks to the console directly: crossterm depends on `winapi`, which needs import libraries that the
+# `windows-gnullvm` toolchain does not bring along. `windows-sys` needs none of them.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Threading"] }

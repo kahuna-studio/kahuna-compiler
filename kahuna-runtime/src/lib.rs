@@ -12,6 +12,7 @@ pub mod io_nodes;
 pub mod midi;
 mod selection;
 mod standalone;
+mod terminal;
 
 pub use error::RuntimeError;
 

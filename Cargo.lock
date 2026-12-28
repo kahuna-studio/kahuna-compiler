@@ -1366,6 +1366,7 @@ dependencies = [
  "crossterm",
  "kahuna-core",
  "midir",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

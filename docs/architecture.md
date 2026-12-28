@@ -446,6 +446,9 @@ that a host other than the generated `main.rs` can use it later:
   Enter, Esc, `q` or Ctrl-C quit; without a terminal, or if the terminal cannot be switched to raw mode, one line on
   stdin (or a closed stdin) quits. An audio input and a MIDI output are asked for only if the patch has `audio_in`
   or `midi_out`, when the patch is built.
+  The keys are read through `crossterm`, on Windows directly from the console through `windows-sys`: `crossterm`
+  depends on `winapi`, which needs import libraries that the `windows-gnullvm` toolchain of an installed Studio
+  does not bring along. Dependencies of the runtime must link with that toolchain alone.
 
 `run_until_quit(instrument, poll)` is the waiting part of `run_standalone` for another host: it reacts to the same
 keys and calls `poll` about ten times a second, which `live --watch` uses to look at `patch.json`.
