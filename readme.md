@@ -1,6 +1,6 @@
 # Kahuna Compiler
 
-The compiler of [Kahuna Studio](https://codeberg.org/kahuna-studio/kahuna-studio), an application for building
+The compiler of [Kahuna Studio](https://github.com/kahuna-studio/kahuna-studio), an application for building
 electronic instruments by patching and exporting them as plugins or standalone programs. The Studio's readme has the
 vision. This repository holds what is relevant for compiling.
 
