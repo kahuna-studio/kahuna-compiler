@@ -1,5 +1,5 @@
 use crate::io_nodes::{AudioBuffer, AudioIn, CapturedFrames};
-use crate::RuntimeError;
+use crate::{IoMeter, RuntimeError};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{BufferSize, SampleFormat, SupportedBufferSize};
 use kahuna_core::patch::KahunaPatch;
@@ -28,7 +28,7 @@ pub fn list_inputs() -> Result<Vec<String>, RuntimeError> {
 
 /// Starts capturing from the requested input device, or the system default, at the sample rate of the
 /// output. The returned node holds the stream and stops it when it is dropped.
-pub(crate) fn open_input(requested: Option<&str>, sample_rate: u32, max_buffer_size: usize) -> Result<AudioIn, RuntimeError> {
+pub(crate) fn open_input(requested: Option<&str>, sample_rate: u32, max_buffer_size: usize, meter: IoMeter) -> Result<AudioIn, RuntimeError> {
   let (device_name, device) = find_input_device(requested)?;
   let supported = input_config(&device, &device_name, sample_rate)?;
   let buffer_size = choose_buffer_size(supported.buffer_size(), max_buffer_size as cpal::FrameCount);
@@ -43,7 +43,10 @@ pub(crate) fn open_input(requested: Option<&str>, sample_rate: u32, max_buffer_s
   let stream = device
     .build_input_stream(
       stream_config,
-      move |samples: &[f32], _: &cpal::InputCallbackInfo| capture(&mut writer.lock().unwrap(), samples, channels, limit),
+      move |samples: &[f32], _: &cpal::InputCallbackInfo| {
+        meter.record_audio_in(samples);
+        capture(&mut writer.lock().unwrap(), samples, channels, limit);
+      },
       |error| eprintln!("[Audio] Input error: {error}"),
       None,
     )

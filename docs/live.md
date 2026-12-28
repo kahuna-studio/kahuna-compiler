@@ -69,10 +69,16 @@ Replies:
 | `{"type":"ready","sample_rate":48000}` | The instrument is playing. Always the first line                               |
 | `{"type":"applied"}`                   | The patch plays from the next block on                                         |
 | `{"type":"rejected","error":"…"}`      | Nothing changed. `error` has one line per error of the patch. Also the reply to a line that cannot be read |
+| `{"type":"io","audio_in":0.0,"audio_out":0.42,"midi_in":true,"midi_out":false}` | What passed the devices since the previous `io` reply, see below |
 
 The second line, after `ready`, is the reply for the `patch.json` the host started with. Every `patch` request and
 every unreadable line gets exactly one reply, in the order of the requests. The host does not write `patch.json`;
 saving it is up to the sender.
+
+`io` replies are not asked for and can come anywhere after the second line. While something happens, one is sent every
+50 ms, and one more when it gets silent. `audio_in` and `audio_out` are the peak levels at the devices, 1.0 is full
+scale and higher values clip. `midi_in` and `midi_out` say whether a note event was received or sent; demo notes do not
+count as received. The audio input and the MIDI output report only while the patch uses them.
 
 `kahuna-compiler live` exits with status 1 and an `Error: …` on stderr if the host cannot be built, no audio output
 can be opened or a named device does not exist.

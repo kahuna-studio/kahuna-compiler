@@ -9,12 +9,14 @@ mod audio;
 mod demo;
 mod error;
 pub mod io_nodes;
+mod meter;
 pub mod midi;
 mod selection;
 mod standalone;
 mod terminal;
 
 pub use error::RuntimeError;
+pub use meter::{IoActivity, IoMeter};
 
 use crate::io_nodes::{AudioBuffer, AudioBufferData, CpalIoNodeFactory, DeviceQuestions};
 use cpal::traits::{DeviceTrait, StreamTrait};
@@ -52,9 +54,16 @@ pub struct RunningInstrument {
   _midi_connection: Option<midir::MidiInputConnection<()>>,
   midi_queue: MidiQueue,
   demo_playing: Arc<AtomicBool>,
+  meter: IoMeter,
 }
 
 impl RunningInstrument {
+  /// The levels and MIDI activity of the devices, which can be read from any thread. The audio input
+  /// and the MIDI output report only while the patch uses them; demo notes are not MIDI input.
+  pub fn io_meter(&self) -> IoMeter {
+    self.meter.clone()
+  }
+
   /// Plays a few notes (an arpeggio and a chord) on the instrument, so that it can be heard without a
   /// MIDI device. Does nothing while the previous demo is still playing.
   pub fn play_demo(&self) {
@@ -135,7 +144,8 @@ where
   }
 
   let midi_queue = Arc::new(Mutex::new(Vec::new()));
-  let midi_connection = connect_midi_input(&config.midi_input, Arc::clone(&midi_queue))?;
+  let meter = IoMeter::default();
+  let midi_connection = connect_midi_input(&config.midi_input, Arc::clone(&midi_queue), meter.clone())?;
   let audio_buffer: AudioBuffer = Arc::new(Mutex::new(AudioBufferData::default()));
   let factory = CpalIoNodeFactory::new(
     Arc::clone(&midi_queue),
@@ -144,15 +154,17 @@ where
     questions,
     output.stream_config.sample_rate,
     max_buffer_size,
+    meter.clone(),
   );
   let patch = build_patch(output.stream_config.sample_rate, max_buffer_size, &factory);
 
-  let stream = start_stream(&output, patch, audio_buffer, max_buffer_size)?;
+  let stream = start_stream(&output, patch, audio_buffer, max_buffer_size, meter.clone())?;
   Ok(RunningInstrument {
     _stream: stream,
     _midi_connection: midi_connection,
     midi_queue,
     demo_playing: Arc::new(AtomicBool::new(false)),
+    meter,
   })
 }
 
@@ -173,10 +185,10 @@ fn ensure_requested_devices_exist(config: &RuntimeConfig) -> Result<(), RuntimeE
   Ok(())
 }
 
-fn connect_midi_input(port: &MidiPort, midi_queue: MidiQueue) -> Result<Option<midir::MidiInputConnection<()>>, RuntimeError> {
+fn connect_midi_input(port: &MidiPort, midi_queue: MidiQueue, meter: IoMeter) -> Result<Option<midir::MidiInputConnection<()>>, RuntimeError> {
   match port {
-    MidiPort::First => midi::start_midi(midi_queue, None),
-    MidiPort::Named(name) => midi::start_midi(midi_queue, Some(name)),
+    MidiPort::First => midi::start_midi(midi_queue, None, meter),
+    MidiPort::Named(name) => midi::start_midi(midi_queue, Some(name), meter),
     MidiPort::Disabled => Ok(None),
   }
 }
@@ -186,6 +198,7 @@ fn start_stream<P>(
   mut patch: P,
   audio_buffer: AudioBuffer,
   max_buffer_size: usize,
+  meter: IoMeter,
 ) -> Result<cpal::Stream, RuntimeError>
 where
   P: KahunaPatch + Send + 'static,
@@ -197,6 +210,7 @@ where
       output.stream_config,
       move |samples: &mut [f32], _: &cpal::OutputCallbackInfo| {
         audio::render(&mut patch, &audio_buffer, channels, max_buffer_size, samples);
+        meter.record_audio_out(samples);
       },
       |error| eprintln!("[Audio] Error: {error}"),
       None,

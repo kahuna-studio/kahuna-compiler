@@ -438,6 +438,8 @@ that a host other than the generated `main.rs` can use it later:
   selects the audio output and input by exact device name, `None` is the system default, and the MIDI input and
   output as a `MidiPort`: the first port, the port with a name, or none. `list_audio_outputs()`, `list_audio_inputs()`, `list_midi_inputs()` and
   `list_midi_outputs()` return the names to choose from.
+  `RunningInstrument::io_meter()` gives the peak levels and the MIDI activity at the devices since the previous
+  reading, which the live host sends over its [message channel](live.md#the-message-channel).
 - `run_standalone(max_buffer_size, build_patch)` is what the generated `main.rs` calls. On a terminal it lists the
   audio outputs and MIDI inputs and asks for a number for each (Enter takes the default: the system's default audio
   output and the first MIDI port; a list with fewer than two entries is not asked). Without a terminal it uses the

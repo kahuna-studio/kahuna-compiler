@@ -1,4 +1,4 @@
-use crate::{audio, midi, MidiPort, RuntimeConfig};
+use crate::{audio, midi, IoMeter, MidiPort, RuntimeConfig};
 use kahuna_core::io_nodes::{AudioInputNode, AudioOutputNode, IoNodeFactory, MidiInputNode, MidiOutputNode};
 use kahuna_core::midi::{MidiEvent, MidiQueue};
 use std::collections::VecDeque;
@@ -13,6 +13,7 @@ pub struct CpalIoNodeFactory {
     questions: Option<DeviceQuestions>,
     sample_rate: u32,
     max_buffer_size: usize,
+    meter: IoMeter,
     chosen_audio_input: Arc<OnceLock<Option<String>>>,
     chosen_midi_output: Arc<OnceLock<Option<String>>>,
 }
@@ -32,6 +33,7 @@ impl CpalIoNodeFactory {
         questions: Option<DeviceQuestions>,
         sample_rate: u32,
         max_buffer_size: usize,
+        meter: IoMeter,
     ) -> Self {
         Self {
             midi_queue,
@@ -40,6 +42,7 @@ impl CpalIoNodeFactory {
             questions,
             sample_rate,
             max_buffer_size,
+            meter,
             chosen_audio_input: Arc::default(),
             chosen_midi_output: Arc::default(),
         }
@@ -60,7 +63,7 @@ impl IoNodeFactory for CpalIoNodeFactory {
             MidiPort::Named(name) => Some(name.clone()),
             _ => self.questions.and_then(|questions| (questions.midi_output)()),
         });
-        let node = midi::open_output(requested.as_deref()).unwrap_or_else(|error| {
+        let node = midi::open_output(requested.as_deref(), self.meter.clone()).unwrap_or_else(|error| {
             eprintln!("[MIDI] {error}. The MIDI output is not sent anywhere.");
             MidiOut::new(Box::new(|_| {}))
         });
@@ -72,7 +75,7 @@ impl IoNodeFactory for CpalIoNodeFactory {
         let requested = self.chosen_audio_input.get_or_init(|| {
             self.config.audio_input.clone().or_else(|| self.questions.and_then(|questions| (questions.audio_input)()))
         });
-        let node = audio::open_input(requested.as_deref(), self.sample_rate, self.max_buffer_size).unwrap_or_else(|error| {
+        let node = audio::open_input(requested.as_deref(), self.sample_rate, self.max_buffer_size, self.meter.clone()).unwrap_or_else(|error| {
             eprintln!("[Audio] {error}. The audio input is silent.");
             AudioIn::new(CapturedFrames::default(), None)
         });

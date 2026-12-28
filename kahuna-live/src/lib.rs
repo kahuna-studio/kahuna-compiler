@@ -7,6 +7,7 @@
 //! file whenever it is saved.
 
 pub mod channel;
+mod meter;
 mod session;
 mod watch;
 
@@ -91,9 +92,11 @@ fn serve_channel(
     session: &mut Session<CpalIoNodeFactory>,
     sample_rate: u32,
 ) -> Result<()> {
-    let mut output = io::stdout().lock();
+    // Not locked for good: the meter writes to it, too.
+    let mut output = io::stdout();
     channel::send(&mut output, &channel::Reply::Ready { sample_rate })?;
     channel::send(&mut output, &channel::Reply::of(session.apply_file(patch_file)))?;
+    meter::report(instrument.io_meter(), io::stdout());
     channel::serve(io::stdin().lock(), output, |request| match request {
         channel::Command::Patch(patch) => Some(session.apply(&patch)),
         channel::Command::Demo => {

@@ -1,6 +1,6 @@
 use crate::audio::find_by_name;
 use crate::io_nodes::MidiOut;
-use crate::RuntimeError;
+use crate::{IoMeter, RuntimeError};
 use kahuna_core::midi::{MidiEvent, MidiQueue};
 use midir::{MidiInput, MidiInputConnection, MidiOutput};
 
@@ -21,7 +21,7 @@ pub fn list_outputs() -> Result<Vec<String>, RuntimeError> {
 
 /// Connects to the requested MIDI output port, or to the first one. The returned node holds the
 /// connection.
-pub(crate) fn open_output(requested: Option<&str>) -> Result<MidiOut, RuntimeError> {
+pub(crate) fn open_output(requested: Option<&str>, meter: IoMeter) -> Result<MidiOut, RuntimeError> {
     let midi_out = open_output_client()?;
     let names = output_port_names(&midi_out);
     let index = match requested {
@@ -37,8 +37,9 @@ pub(crate) fn open_output(requested: Option<&str>) -> Result<MidiOut, RuntimeErr
         .map_err(|error| RuntimeError::Midi(format!("Cannot connect to '{}': {error}", names[index])))?;
     eprintln!("[MIDI] Sending to: {}", names[index]);
     Ok(MidiOut::new(Box::new(move |message| {
-        if let Err(error) = connection.send(message) {
-            eprintln!("[MIDI] Cannot send: {error}");
+        match connection.send(message) {
+            Ok(()) => meter.record_midi_out(),
+            Err(error) => eprintln!("[MIDI] Cannot send: {error}"),
         }
     })))
 }
@@ -46,7 +47,7 @@ pub(crate) fn open_output(requested: Option<&str>) -> Result<MidiOut, RuntimeErr
 /// Connects to the requested MIDI input port, or to the first one. Without a MIDI device the
 /// instrument still starts, silent: that is reported on stderr and the result is `Ok(None)`. A port
 /// that was asked for by name and cannot be used is an error.
-pub fn start_midi(midi_queue: MidiQueue, requested: Option<&str>) -> Result<Option<MidiInputConnection<()>>, RuntimeError> {
+pub fn start_midi(midi_queue: MidiQueue, requested: Option<&str>, meter: IoMeter) -> Result<Option<MidiInputConnection<()>>, RuntimeError> {
     let midi_in = match open_client() {
         Ok(midi_in) => midi_in,
         Err(reason) => return without_midi(requested, &reason),
@@ -71,6 +72,7 @@ pub fn start_midi(midi_queue: MidiQueue, requested: Option<&str>) -> Result<Opti
         "kahuna_midi_in",
         move |_, message, _| {
             if let Some(event) = parse_midi_message(message) {
+                meter.record_midi_in();
                 midi_queue.lock().unwrap().push(event);
             }
         },

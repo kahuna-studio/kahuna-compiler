@@ -2,12 +2,13 @@
 //!
 //! Requests arrive on the host's stdin, replies leave on its stdout; `docs/live.md` describes them. Every
 //! `patch` request and every line that cannot be read gets exactly one reply, in the order of the requests,
-//! `demo` and `quit` get none.
+//! `demo` and `quit` get none. `io` replies come in between, unasked.
 
 use std::io::{self, BufRead, Write};
 
 use eyre::{Result, WrapErr};
 use kahuna_patch::patch_graph::PatchGraph;
+use kahuna_runtime::IoActivity;
 use serde::{Deserialize, Serialize};
 
 /// A request as it is written on the channel.
@@ -27,7 +28,7 @@ pub enum Command {
     Demo,
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Debug, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Reply {
     /// The instrument is playing. Sent once, before anything else.
@@ -36,6 +37,15 @@ pub enum Reply {
     Applied,
     /// Nothing changed, the instrument goes on as before.
     Rejected { error: String },
+    /// What passed the devices since the previous `io` reply.
+    Io { audio_in: f32, audio_out: f32, midi_in: bool, midi_out: bool },
+}
+
+impl From<IoActivity> for Reply {
+    fn from(activity: IoActivity) -> Self {
+        let IoActivity { audio_in, audio_out, midi_in, midi_out } = activity;
+        Reply::Io { audio_in, audio_out, midi_in, midi_out }
+    }
 }
 
 impl Reply {
@@ -76,8 +86,10 @@ pub fn serve(
 }
 
 pub fn send(output: &mut impl Write, reply: &Reply) -> io::Result<()> {
-    serde_json::to_writer(&mut *output, reply)?;
-    writeln!(output)?;
+    // In one write, so that replies of different threads do not mix on a shared stdout.
+    let mut line = serde_json::to_string(reply)?;
+    line.push('\n');
+    output.write_all(line.as_bytes())?;
     output.flush()
 }
 
@@ -154,6 +166,16 @@ mod tests {
 
         assert!(executed.is_empty());
         assert!(replies[0]["error"].as_str().unwrap().contains("merge_0"), "{replies:?}");
+    }
+
+    #[test]
+    fn device_activity_is_sent_as_one_line() {
+        let mut output = Vec::new();
+        let activity = IoActivity { audio_in: 0.0, audio_out: 0.5, midi_in: true, midi_out: false };
+
+        send(&mut output, &Reply::from(activity)).unwrap();
+
+        assert_eq!(output, b"{\"type\":\"io\",\"audio_in\":0.0,\"audio_out\":0.5,\"midi_in\":true,\"midi_out\":false}\n");
     }
 
     #[test]
