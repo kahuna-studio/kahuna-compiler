@@ -8,6 +8,7 @@ name = "kahuna-compiler"
 path = "src/main.rs"
 
 [dependencies]
+dunce = "1.0"
 eyre = "0.6.14"
 notify-debouncer-mini = "0.7.0"
 pest = "2.9.0"

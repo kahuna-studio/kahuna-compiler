@@ -96,7 +96,19 @@ implicit dependency, without listing it.
 
 ## Compiling an instrument
 
-Kahuna's compiler is a CLI tool, installed separately from any one instrument. Compiling one looks like:
+Kahuna's compiler is a CLI tool, installed separately from any one instrument. The crates of the toolchain, which every
+generated crate depends on by path, belong to one compiler version. An installed compiler is laid out as
+
+```
+<toolchain>/bin/kahuna-compiler
+<toolchain>/crates/kahuna-core, kahuna-runtime, kahuna-std, ...
+```
+
+and finds them relative to its own executable, so several versions can be installed next to each other. Without a
+`crates/` directory there (a compiler built from a checkout), the crates next to its sources are used. The compiler
+only reads them. Kahuna Studio's installer ships this layout.
+
+Compiling an instrument looks like:
 
 ```
 kahuna-compiler build my-synth/

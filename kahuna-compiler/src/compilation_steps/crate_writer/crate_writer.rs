@@ -42,19 +42,29 @@ pub fn crate_dir(output_dir: &Path) -> PathBuf {
   output_dir.join(RUST_DIR)
 }
 
-/// Until the compiler is installed separately from the toolchain repository, the crates of the
-/// toolchain (`kahuna-core`, `kahuna-runtime`, `kahuna-std`) are found next to the compiler's own.
+/// The crates of the toolchain (`kahuna-core`, `kahuna-runtime`, `kahuna-std`, ...). An installed compiler
+/// is `<toolchain>/bin/kahuna-compiler` with its crates in `<toolchain>/crates`, so that several versions
+/// can lie next to each other. A compiler built from a checkout uses the crates next to its sources.
 ///
 /// Every dependency on `kahuna-core` must resolve to this one path: units in `kahuna-std` implement
 /// its traits, and a second copy would make those impls belong to a different trait.
 pub fn toolchain_crate_dir(name: &str) -> PathBuf {
-  Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(name)
+  std::env::current_exe()
+    .ok()
+    .and_then(|executable| installed_crates_dir(&executable))
+    .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join(".."))
+    .join(name)
+}
+
+fn installed_crates_dir(executable: &Path) -> Option<PathBuf> {
+  let crates = executable.parent()?.parent()?.join("crates");
+  crates.join("kahuna-core/Cargo.toml").is_file().then_some(crates)
 }
 
 /// The generated crate lives elsewhere, so the path to a dependency is made absolute.
 pub fn path_specification(directory: &Path) -> Result<toml::Value> {
-  let path = directory
-    .canonicalize()
+  // Not `Path::canonicalize`: on Windows it returns `\\?\` paths, which not every tool of a build accepts.
+  let path = dunce::canonicalize(directory)
     .wrap_err_with(|| format!("Directory not found: {}", directory.display()))?;
   let path = path.to_string_lossy().into_owned();
   Ok(toml::Value::Table(toml::Table::from_iter([("path".to_string(), path.into())])))
@@ -257,6 +267,19 @@ mod tests {
 
   fn read(crate_dir: &Path, file: &str) -> String {
     fs::read_to_string(crate_dir.join(file)).unwrap()
+  }
+
+  #[test]
+  fn an_installed_compiler_finds_its_crates_next_to_its_bin_directory() {
+    let toolchain = std::env::temp_dir().join(format!("kahuna-installed-toolchain-{}", std::process::id()));
+    let executable = toolchain.join("bin/kahuna-compiler");
+
+    assert_eq!(installed_crates_dir(&executable), None);
+    fs::create_dir_all(toolchain.join("crates/kahuna-core")).unwrap();
+    fs::write(toolchain.join("crates/kahuna-core/Cargo.toml"), "").unwrap();
+    assert_eq!(installed_crates_dir(&executable), Some(toolchain.join("crates")));
+
+    fs::remove_dir_all(&toolchain).unwrap();
   }
 
   #[test]
