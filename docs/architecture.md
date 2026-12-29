@@ -137,8 +137,8 @@ Planned, in this order:
 
 - A parameters file, validated against the patch and the manifests, and `PatchParameters` / `PARAMETERS` generated
   from it.
-- Plugin and standalone targets: a generated `{instrument}-plugin` crate that wraps `{instrument}` via `nice-plug`,
-  built into a `.vst3`/`.clap` bundle.
+- Plugin target: the compiler generates an `{instrument}-plugin` crate around `{instrument}` (see
+  [Plugins](#plugins)) and bundles it as `.clap` and `.vst3`.
 
 ## Describing what a patch can be made of
 
@@ -485,6 +485,27 @@ A missing audio input or MIDI output is reported on stderr and the node does not
 
 Known limitation: the audio callback and the patch's I/O nodes share the output and input buffers through a mutex.
 
+## Plugins
+
+A plugin is a `cdylib` crate `{instrument}-plugin` next to the patch crate. It implements
+`kahuna_plugin::Instrument` for the patch (name, creator, id, version, which interfaces the patch has) and calls
+`export_plugin!`, which makes the library both a CLAP and a VST3 plugin. The compiler does not generate this crate
+yet; `golden_output/plugin` is the hand-written version it will be compared to.
+
+`kahuna-plugin` is to a host what `kahuna-runtime` is to the audio and MIDI devices: it provides the IO nodes and
+calls `process`. `nice-plug` stays behind it, neither units nor patches see it.
+
+- **Notes start on their frame.** A patch reads its events once per call, so the block of the host is split at
+  every event. Values that are read once per call, such as modulation, are therefore read more often while notes
+  arrive. The standalone runtime does not split, there an event waits for the next block.
+- **The patch is built when the host activates the plugin**, with its sample rate. Blocks longer than 2048 frames
+  are split.
+- **The plugin id is `{creator}.{handle}`**, and the VST3 class id is a hash of it. Saved projects refer to the
+  plugin by these, so renaming an instrument makes it a different plugin for a host.
+- **Ports.** The output is always stereo, a stereo input exists only for a patch with `audio_in`, and notes go in
+  and out only for `midi_in` and `midi_out`. A patch with `audio_in` and without `midi_in` is announced as an effect.
+- There are no automation parameters and no UI yet. Of MIDI only notes arrive, on any channel.
+
 ## Crates reference
 
 | Crate                 | Role                                                                  |
@@ -498,8 +519,8 @@ Known limitation: the audio callback and the patch's I/O nodes share the output 
 | `kahuna-examples`     | The instruments of `examples/`, embedded as whole directories; the Studio depends on it |
 | `kahuna-std`          | Ready-made units, importable like any other library                   |
 | `kahuna-compiler`     | CLI and library: instrument compiler, front end for Kahuna source              |
-| `kahuna-plugin`       | Planned: bridges `{instrument}` to `nice-plug`                        |
+| `kahuna-plugin`       | Bridges `{instrument}` to `nice-plug` (plugin target)                 |
 | `kahuna-runtime`      | Starts and stops an instrument on audio and MIDI devices (standalone target) |
 | `{instrument}`        | Generated: the compiled patch                                         |
 | `{instrument}-live`   | Generated: the host that plays the instrument while it is patched     |
-| `{instrument}-plugin` | Planned, generated: the `nice-plug` wrapper for plugin targets        |
+| `{instrument}-plugin` | The plugin library around `{instrument}`, to be generated             |

@@ -1,7 +1,5 @@
-mod patch;
-
-use crate::patch::Patch;
 use kahuna_runtime::run_standalone;
+use kahuna_synth::patch::Patch;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {

@@ -157,6 +157,7 @@ must exit with `Error: …` and status 1, never with a panic.
 | `kahuna-examples`    | The instruments of `examples/`, embedded, for tools such as the Studio |
 | `kahuna-std`         | Standard unit library                                           |
 | `kahuna-runtime`     | Starts and stops an instrument on audio (cpal) and MIDI (midir) devices |
+| `kahuna-plugin`      | Runs a compiled instrument as a CLAP or VST3 plugin (nice-plug) |
 | `golden_output`      | Hand-written instrument that the generated code is compared to  |
 
 More background is in [docs/architecture.md](docs/architecture.md).

@@ -1,0 +1,10 @@
+[package]
+name = "kahuna-plugin"
+version = "0.1.0"
+edition = "2024"
+description = "Runs a compiled Kahuna patch as a CLAP or VST3 plugin."
+
+[dependencies]
+kahuna-core = { path = "../kahuna-core" }
+# No `editor`: an instrument has no UI of its own yet, hosts show their generic one.
+nice-plug = { version = "0.4.2", default-features = false, features = ["vst3"] }

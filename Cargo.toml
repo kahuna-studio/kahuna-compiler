@@ -2,12 +2,14 @@
 members = [
     "kahuna-compiler",
     "golden_output",
+    "golden_output/plugin",
     "kahuna-core",
     "kahuna-engine",
     "kahuna-examples",
     "kahuna-live",
     "kahuna-unit",
     "kahuna-patch",
+    "kahuna-plugin",
     "kahuna-runtime",
     "kahuna-std",
     "kahuna-unit-syntax"
