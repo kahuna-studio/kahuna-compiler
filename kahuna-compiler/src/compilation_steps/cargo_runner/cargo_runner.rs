@@ -1,9 +1,9 @@
-//! Builds the generated crate with cargo and finds the executable it produced.
+//! Builds the generated crates with cargo and finds what it produced.
 //!
 //! Cargo runs with `--message-format=json-render-diagnostics`: compiler errors and warnings are
 //! rendered by cargo itself and stream to this process's stderr while the build runs, and what
 //! arrives on stdout is one JSON message per line, among them the `compiler-artifact` messages that
-//! name the files cargo has built. The executable is taken from those, so it is found wherever
+//! name the files cargo has built. Executable and plugin library are taken from those, so they are found wherever
 //! cargo puts it (a `CARGO_TARGET_DIR` or `build.target-dir` setting included).
 
 use std::ffi::{OsStr, OsString};
@@ -18,12 +18,40 @@ pub fn cargo_program() -> OsString {
   std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into())
 }
 
+/// What a build is to produce.
+#[derive(Debug, Clone, Copy)]
+pub struct Build<'a> {
+  /// The directory of the crate cargo is started on.
+  pub crate_dir: &'a Path,
+  /// Build every crate of its workspace, not only this one.
+  pub whole_workspace: bool,
+  /// The package whose executable is wanted.
+  pub executable: Option<&'a str>,
+  /// The package whose dynamic library is wanted.
+  pub library: Option<&'a str>,
+}
+
+/// The files of a build, those that were asked for in [`Build`].
+#[derive(Debug, Default, PartialEq)]
+pub struct Products {
+  pub executable: Option<PathBuf>,
+  pub library: Option<PathBuf>,
+}
+
 /// Runs `cargo build --release` for the crate in `crate_dir` and returns the path of the executable
-/// that is named like the package. Progress and compiler messages go to stderr as they happen.
+/// that is named like the package.
 pub fn build_release(cargo: &OsStr, crate_dir: &Path, package_name: &str) -> Result<PathBuf> {
+  let build = Build { crate_dir, whole_workspace: false, executable: Some(package_name), library: None };
+  build_products(cargo, build)?.executable.ok_or_else(|| missing("executable", package_name))
+}
+
+/// Runs `cargo build --release` and returns the files that `build` asks for, all of which exist when it
+/// succeeds. Progress and compiler messages go to stderr as they happen.
+pub fn build_products(cargo: &OsStr, build: Build) -> Result<Products> {
   let mut cargo_process = Command::new(cargo)
     .args(["build", "--release", "--message-format=json-render-diagnostics", "--manifest-path"])
-    .arg(crate_dir.join("Cargo.toml"))
+    .arg(build.crate_dir.join("Cargo.toml"))
+    .args(build.whole_workspace.then_some("--workspace"))
     .stdin(Stdio::null())
     .stdout(Stdio::piped())
     .stderr(Stdio::inherit())
@@ -31,32 +59,63 @@ pub fn build_release(cargo: &OsStr, crate_dir: &Path, package_name: &str) -> Res
     .wrap_err_with(|| format!("Cannot run {cargo:?}; is cargo installed and on the PATH?"))?;
 
   let stdout = cargo_process.stdout.take().expect("stdout is piped");
-  let mut executable = None;
+  let mut products = Products::default();
   for line in BufReader::new(stdout).lines() {
     let line = line.wrap_err("Cannot read the output of cargo")?;
-    if let Some(path) = executable_of_message(&line, package_name) {
-      executable = Some(path);
+    if let Some(path) = build.executable.and_then(|package| executable_of_message(&line, package)) {
+      products.executable = Some(path);
+    }
+    if let Some(path) = build.library.and_then(|package| library_of_message(&line, package)) {
+      products.library = Some(path);
     }
   }
 
   let status = cargo_process.wait().wrap_err("Cannot wait for cargo")?;
   ensure!(status.success(), "cargo build failed: {status}");
-  executable.ok_or_else(|| eyre!("cargo build succeeded but reported no executable named '{package_name}'"))
+  if let Some(package) = build.executable {
+    ensure!(products.executable.is_some(), missing("executable", package));
+  }
+  if let Some(package) = build.library {
+    ensure!(products.library.is_some(), missing("library", package));
+  }
+  Ok(products)
+}
+
+fn missing(what: &str, package_name: &str) -> eyre::Report {
+  eyre!("cargo build succeeded but reported no {what} named '{package_name}'")
 }
 
 /// The executable of a `compiler-artifact` message for the binary target `package_name`.
 /// Every other line, JSON or not, is none of our business.
 fn executable_of_message(line: &str, package_name: &str) -> Option<PathBuf> {
-  let message: serde_json::Value = serde_json::from_str(line).ok()?;
-  if message["reason"] != "compiler-artifact" {
-    return None;
-  }
-  let target = &message["target"];
-  let is_binary = target["kind"].as_array()?.iter().any(|kind| kind == "bin");
-  if !is_binary || target["name"] != package_name {
+  let message = artifact_of_kind(line, "bin")?;
+  if message["target"]["name"] != package_name {
     return None;
   }
   message["executable"].as_str().map(PathBuf::from)
+}
+
+/// The dynamic library of a `compiler-artifact` message for the `cdylib` of `package_name`. Next to it,
+/// cargo lists files like import libraries and debug symbols.
+fn library_of_message(line: &str, package_name: &str) -> Option<PathBuf> {
+  let message = artifact_of_kind(line, "cdylib")?;
+  // Whether cargo writes the name of a library target with dashes or underscores depends on its version.
+  if message["target"]["name"].as_str()?.replace('-', "_") != package_name.replace('-', "_") {
+    return None;
+  }
+  message["filenames"]
+    .as_array()?
+    .iter()
+    .filter_map(|filename| filename.as_str())
+    .find(|filename| filename.ends_with(std::env::consts::DLL_SUFFIX))
+    .map(PathBuf::from)
+}
+
+fn artifact_of_kind(line: &str, kind: &str) -> Option<serde_json::Value> {
+  let message: serde_json::Value = serde_json::from_str(line).ok()?;
+  let is_wanted = message["reason"] == "compiler-artifact"
+    && message["target"]["kind"].as_array()?.iter().any(|candidate| candidate == kind);
+  is_wanted.then_some(message)
 }
 
 #[cfg(test)]
@@ -86,6 +145,18 @@ mod tests {
     let other = artifact("bin", "other", r#""/x/other""#);
 
     assert_eq!(executable_of_message(&other, "my-synth"), None);
+  }
+
+  #[test]
+  fn takes_the_dynamic_library_of_the_cdylib_artifact() {
+    let library = format!("/x/my_synth_plugin{}", std::env::consts::DLL_SUFFIX);
+    let message = format!(
+      r#"{{"reason":"compiler-artifact","target":{{"kind":["cdylib"],"name":"my_synth_plugin"}},"filenames":["/x/my_synth_plugin.pdb","{library}"]}}"#
+    );
+
+    assert_eq!(library_of_message(&message, "my-synth-plugin"), Some(PathBuf::from(library)));
+    assert_eq!(library_of_message(&message, "other-plugin"), None);
+    assert_eq!(library_of_message(BIN_ARTIFACT, "my-synth"), None);
   }
 
   #[test]

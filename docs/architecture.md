@@ -3,8 +3,8 @@
 ## Overview
 
 Kahuna Compiler compiles a patch — a graph of modules and converters — into a generated Rust crate, and that crate into a
-standalone application. The goal is to run the crate directly inside Kahuna Studio as well, and to compile it into a
-VST3/CLAP plugin. Kahuna Studio, the graphical application, is developed in a separate repository.
+standalone application or a CLAP and VST3 plugin. The goal is to run the crate directly inside Kahuna Studio as well.
+Kahuna Studio, the graphical application, is developed in a separate repository.
 
 Next to this pipeline, the repository contains the front end for Kahuna source code (grammar, parser, AST,
 serializers; see [documentation](language/01-modules.md)). It is not connected to code generation yet:
@@ -54,7 +54,7 @@ my-synth/                   instrument directory
   patch.json                patch graph
   .kahuna/                  generated, regenerated on every compile, not committed
     rust/                   the generated Rust project (Cargo.toml, src/, target/)
-    bin/                    the compiled instrument
+    bin/                    the compiled instrument: executable and plugins
 ```
 
 There is no Rust in the instrument directory. Units come from libraries, which live anywhere on disk or in a
@@ -120,10 +120,21 @@ kahuna-compiler build my-synth/
 4. It validates the patch against the collected manifests and generates `patch.rs`.
 5. It writes a crate named after the handle of the instrument to `.kahuna/rust/`: `Cargo.toml`, `src/lib.rs` (the patch as
    a module), `src/patch.rs` and `src/main.rs` (a standalone executable on the audio and MIDI devices its patch uses).
-6. It runs `cargo build --release` on the crate. Cargo's output is shown while it runs, and the executable is
-   taken from cargo's `compiler-artifact` message.
-7. It copies the executable to `.kahuna/bin/{handle}`. A failed build leaves the executable of an earlier build in
-   place.
+6. It runs `cargo build --release`. Cargo's output is shown while it runs, and what it has built is taken from its
+   `compiler-artifact` messages.
+7. It puts the results into `.kahuna/bin/`. A failed build leaves those of an earlier build in place.
+
+`--target` says what to build and can be repeated: `standalone` (the default), `clap` and `vst3`. For a plugin target,
+step 5 also writes the crate `{handle}-plugin` to `.kahuna/rust/plugin/`, a member of the same workspace, so that all
+targets share `target/`. Its library is bundled as follows:
+
+| | CLAP | VST3 |
+|---|---|---|
+| Linux | `{handle}.clap` | `{handle}.vst3/Contents/{arch}-linux/{handle}.so` |
+| Windows | `{handle}.clap` | `{handle}.vst3/Contents/{arch}-win/{handle}.vst3` |
+| macOS | `{handle}.clap/Contents/MacOS/{handle}` | `{handle}.vst3/Contents/MacOS/{handle}` |
+
+On macOS both are bundles with `Info.plist` and `PkgInfo`, signed ad hoc.
 
 `--output-dir` puts the generated files somewhere other than `.kahuna/`. An instrument that builds into the default
 `.kahuna/` and has no `.gitignore` gets one that ignores `.kahuna/`; an existing `.gitignore` is never edited.
@@ -137,8 +148,6 @@ Planned, in this order:
 
 - A parameters file, validated against the patch and the manifests, and `PatchParameters` / `PARAMETERS` generated
   from it.
-- Plugin target: the compiler generates an `{instrument}-plugin` crate around `{instrument}` (see
-  [Plugins](#plugins)) and bundles it as `.clap` and `.vst3`.
 
 ## Describing what a patch can be made of
 
@@ -489,8 +498,9 @@ Known limitation: the audio callback and the patch's I/O nodes share the output 
 
 A plugin is a `cdylib` crate `{instrument}-plugin` next to the patch crate. It implements
 `kahuna_plugin::Instrument` for the patch (name, creator, id, version, which interfaces the patch has) and calls
-`export_plugin!`, which makes the library both a CLAP and a VST3 plugin. The compiler does not generate this crate
-yet; `golden_output/plugin` is the hand-written version it will be compared to.
+`export_plugin!`, which makes the library both a CLAP and a VST3 plugin. The compiler generates this crate (see
+[Compiling an instrument](#compiling-an-instrument)); `golden_output/plugin` is the hand-written version it is
+compared to.
 
 `kahuna-plugin` is to a host what `kahuna-runtime` is to the audio and MIDI devices: it provides the IO nodes and
 calls `process`. `nice-plug` stays behind it, neither units nor patches see it.
@@ -523,4 +533,4 @@ calls `process`. `nice-plug` stays behind it, neither units nor patches see it.
 | `kahuna-runtime`      | Starts and stops an instrument on audio and MIDI devices (standalone target) |
 | `{instrument}`        | Generated: the compiled patch                                         |
 | `{instrument}-live`   | Generated: the host that plays the instrument while it is patched     |
-| `{instrument}-plugin` | The plugin library around `{instrument}`, to be generated             |
+| `{instrument}-plugin` | Generated: the plugin library around `{instrument}`                   |

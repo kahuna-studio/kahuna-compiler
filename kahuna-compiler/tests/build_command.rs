@@ -108,7 +108,7 @@ fn build_help_says_that_cargo_builds_the_executable() {
 
     let help = text(&output.stdout);
     assert!(output.status.success());
-    for expected in ["cargo build --release", ".kahuna/bin", ".gitignore", "CARGO", "--output-dir"] {
+    for expected in ["cargo build --release", ".kahuna/bin", ".gitignore", "CARGO", "--output-dir", "--target", "clap", "vst3"] {
         assert!(help.contains(expected), "missing '{expected}' in:\n{help}");
     }
 }
@@ -198,6 +198,39 @@ mod with_a_fake_cargo {
         assert!(stdout.contains(&format!("✓ Built 'golden-synth': {}", artifact.display())), "{stdout}");
         assert!(stdout.contains(&format!("Run it with: {}", artifact.display())), "{stdout}");
         assert!(text(&output.stderr).contains("Compiling golden-synth"), "{}", text(&output.stderr));
+    }
+
+    /// Builds the plugin library of "golden-synth" and reports it like cargo does.
+    fn library_artifact() -> String {
+        let library = format!("{}golden_synth_plugin{}", std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX);
+        format!(
+            r#"D=$(dirname "$0")
+printf 'plugin' > "$D/{library}"
+echo "$@" > "$D/arguments"
+echo "{{\"reason\":\"compiler-artifact\",\"target\":{{\"kind\":[\"cdylib\"],\"name\":\"golden_synth_plugin\"}},\"filenames\":[\"$D/{library}\"]}}""#
+        )
+    }
+
+    // Signing the stand-in library would fail on macOS.
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn build_of_plugin_targets_builds_the_plugin_crate_and_bundles_both_formats() {
+        let instrument_dir = copy_golden_synth("plugins");
+        let cargo = fake_cargo("plugins", &library_artifact());
+
+        let output = compiler_with_cargo(
+            &cargo,
+            &[Path::new("build"), &instrument_dir, Path::new("--target"), Path::new("clap"), Path::new("--target"), Path::new("vst3")],
+        );
+
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        let bin = instrument_dir.join(".kahuna/bin");
+        assert!(bin.join("golden-synth.clap").is_file());
+        assert!(bin.join("golden-synth.vst3/Contents").is_dir());
+        assert!(!bin.join("golden-synth").exists(), "no executable was asked for");
+        let arguments = fs::read_to_string(cargo.with_file_name("arguments")).unwrap();
+        assert!(arguments.contains(".kahuna/rust/plugin/Cargo.toml"), "{arguments}");
+        assert!(!arguments.contains("--workspace"), "{arguments}");
     }
 
     #[test]

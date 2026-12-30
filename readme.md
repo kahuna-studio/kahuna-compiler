@@ -4,8 +4,8 @@ The compiler of [Kahuna Studio](https://github.com/kahuna-studio/kahuna-studio),
 electronic instruments by patching and exporting them as plugins or standalone programs. The Studio's readme has the
 vision. This repository holds what is relevant for compiling.
 
-The compiler turns a Kahuna instrument into a Rust crate that compiles to a standalone program, using units from Kahuna
-libraries. Plugin targets are planned.
+The compiler turns a Kahuna instrument into a Rust crate that compiles to a standalone program or to CLAP and VST3
+plugins, using units from Kahuna libraries.
 
 ---
 
@@ -18,8 +18,7 @@ See [Kahuna Studio - current state](https://github.com/kahuna-studio/kahuna-stud
 ## A personal playground
 
 Kahuna is my personal audio playground: a place to explore how far a toolchain for electronic instruments can go,
-from a language for describing signal processing to instruments that run as standalone programs and, later, as
-plugins. It started as the design of an audio DSL and a compiler for it, and a good part of that work is in this
+from a language for describing signal processing to instruments that run as standalone programs and as plugins. It started as the design of an audio DSL and a compiler for it, and a good part of that work is in this
 repository. There is no fixed roadmap; the list above is the direction I am heading in at the moment.
 
 ---
@@ -56,6 +55,12 @@ kahuna-compiler build my-synth/
 
 writes the crate to `my-synth/.kahuna/rust/`, builds it with cargo and puts the executable in
 `my-synth/.kahuna/bin/`. Everything in `.kahuna/` is generated and can be deleted at any time.
+
+```
+kahuna-compiler build my-synth/ --target clap --target vst3
+```
+
+builds plugins instead, to be copied into the plugin folders of the system. `--target standalone` is the default.
 
 The format of `patch.json` is specified in [docs/patch-format.md](docs/patch-format.md), with a JSON Schema in
 [schemas/patch.schema.json](schemas/patch.schema.json) (`kahuna-compiler schema` prints it).

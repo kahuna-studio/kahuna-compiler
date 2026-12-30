@@ -7,7 +7,7 @@ use std::process::{Command as Process, ExitCode};
 use kahuna_compiler::api::{patch_schema, write_library_manifest};
 use kahuna_compiler::database::CompilerDatabase;
 use kahuna_compiler::inputs::{load_workspace, INSTRUMENT_FILE};
-use kahuna_compiler::pipeline::{analyze_patch, build_instrument, build_live_host, describe_catalog, CATALOG_DIR, GENERATED_DIR, LIVE_DIR, PATCH_FILE};
+use kahuna_compiler::pipeline::{analyze_patch, build_instrument, build_live_host, describe_catalog, BuildTarget, CATALOG_DIR, GENERATED_DIR, LIVE_DIR, PATCH_FILE};
 use kahuna_compiler::runner::run;
 use notify_debouncer_mini::notify::RecursiveMode;
 use std::sync::mpsc;
@@ -15,7 +15,7 @@ use std::sync::mpsc;
 /// Compiles Kahuna instruments.
 ///
 /// An instrument is a directory with `instrument.toml` and `patch.json`. Compiling it generates a
-/// Rust project in `.kahuna/rust/` inside that directory and builds it into an executable in
+/// Rust project in `.kahuna/rust/` inside that directory and builds it into an executable or plugins in
 /// `.kahuna/bin/`; `.kahuna/` is disposable and not meant to be committed.
 #[derive(Parser)]
 #[command(version, about)]
@@ -26,18 +26,23 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Builds an instrument into an executable, via a Rust project in <instrument_dir>/.kahuna/rust
+    /// Builds an instrument into an executable or plugins, via a Rust project in <instrument_dir>/.kahuna/rust
     ///
     /// Reads instrument.toml and patch.json, checks the patch against the units of kahuna-std,
     /// writes the project (Cargo.toml, src/lib.rs, src/patch.rs, src/main.rs) and runs
     /// `cargo build --release` on it; cargo's output is shown while it runs. The executable is
-    /// copied to <instrument_dir>/.kahuna/bin/<handle>. Whatever an earlier build left in the project
-    /// is removed first, except cargo's target/ and Cargo.lock; the executable of an earlier build
-    /// stays when the build fails. An instrument without a .gitignore gets one that ignores
+    /// copied to <instrument_dir>/.kahuna/bin/<handle>, plugins are bundled there as <handle>.clap
+    /// and <handle>.vst3. Whatever an earlier build left in the project
+    /// is removed first, except cargo's target/ and Cargo.lock; the results of an earlier build
+    /// stay when the build fails. An instrument without a .gitignore gets one that ignores
     /// .kahuna/. Uses the cargo in the CARGO environment variable, or else the one on the PATH.
     Build {
         /// Directory containing instrument.toml and patch.json
         instrument_dir: PathBuf,
+
+        /// What to build; repeat it for several
+        #[arg(long = "target", value_name = "TARGET", default_value = "standalone")]
+        targets: Vec<BuildTarget>,
 
         /// Directory for the generated files instead of <instrument_dir>/.kahuna
         #[arg(long)]
@@ -163,7 +168,7 @@ fn main() -> ExitCode {
 
 fn run_command(command: Command) -> Result<()> {
     match command {
-        Command::Build { instrument_dir, output_dir } => build(instrument_dir, output_dir),
+        Command::Build { instrument_dir, targets, output_dir } => build(instrument_dir, targets, output_dir),
         Command::Live { instrument_dir, watch, output_dir, devices } => live(instrument_dir, watch, output_dir, devices),
         Command::Catalog { instrument_dir, output_dir } => catalog(instrument_dir, output_dir),
         Command::Analyze { instrument_dir, ranges } => analyze(instrument_dir, ranges),
@@ -180,11 +185,11 @@ fn run_command(command: Command) -> Result<()> {
     }
 }
 
-fn build(instrument_dir: PathBuf, output_dir: Option<PathBuf>) -> Result<()> {
+fn build(instrument_dir: PathBuf, targets: Vec<BuildTarget>, output_dir: Option<PathBuf>) -> Result<()> {
     let instrument_dir = resolve_base_dir(instrument_dir)?;
     let output_dir = output_dir.unwrap_or_else(|| instrument_dir.join(GENERATED_DIR));
 
-    let report = build_instrument(&instrument_dir, &output_dir)?;
+    let report = build_instrument(&instrument_dir, &output_dir, &targets)?;
 
     for warning in &report.unsupported_units {
         eprintln!("warning: {warning}");
@@ -192,8 +197,14 @@ fn build(instrument_dir: PathBuf, output_dir: Option<PathBuf>) -> Result<()> {
     for warning in &report.warnings {
         eprintln!("{warning}");
     }
-    println!("✓ Built '{}': {}", report.instrument_handle, report.artifact.display());
-    println!("Run it with: {}", report.artifact.display());
+    for artifact in &report.artifacts {
+        println!("✓ Built '{}': {}", report.instrument_handle, artifact.path.display());
+        match artifact.target {
+            BuildTarget::Standalone => println!("Run it with: {}", artifact.path.display()),
+            BuildTarget::Clap => println!("Copy it into the CLAP plugin folder of your system"),
+            BuildTarget::Vst3 => println!("Copy it into the VST3 plugin folder of your system"),
+        }
+    }
     Ok(())
 }
 

@@ -12,5 +12,6 @@ pub mod library_resolver;
 pub mod crate_writer;
 pub mod cargo_runner;
 pub mod output_files;
+pub mod plugin_bundle;
 pub mod registry_generator;
 pub mod catalog_description;

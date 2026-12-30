@@ -1,5 +1,7 @@
 //! Writes the generated Rust crates of an instrument: the crate that is exported (`Cargo.toml`,
-//! `src/lib.rs`, `src/patch.rs` and `src/main.rs`), and the host that plays the instrument while it is
+//! `src/lib.rs`, `src/patch.rs` and `src/main.rs`), for plugin targets a second crate in `plugin/` that
+//! makes its patch a plugin (`plugin/Cargo.toml` and `plugin/src/lib.rs`), and the host that plays the
+//! instrument while it is
 //! being patched (`Cargo.toml`, `src/main.rs`, `src/registry.rs` and `src/catalog.json`).
 //!
 //! Every build starts with `clean_project`, which empties the project directory except for cargo's
@@ -24,6 +26,20 @@ const TOOLCHAIN_DEPENDENCIES: [&str; 2] = ["kahuna-core", "kahuna-runtime"];
 
 /// The same for the live host.
 const HOST_DEPENDENCIES: [&str; 2] = ["kahuna-core", "kahuna-live"];
+
+/// The crate in the toolchain that runs a patch as a plugin.
+const PLUGIN_ADAPTER: &str = "kahuna-plugin";
+
+/// The directory of the plugin crate inside the project.
+pub const PLUGIN_DIR: &str = "plugin";
+
+/// Which interfaces the patch has, as far as a plugin host needs to know.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct PluginInterfaces {
+  pub midi_input: bool,
+  pub midi_output: bool,
+  pub audio_input: bool,
+}
 
 /// One entry of the generated crate's `[dependencies]`.
 #[derive(Debug, Clone, PartialEq)]
@@ -131,6 +147,38 @@ pub fn write_crate(
   write_file(&crate_dir.join("src/main.rs"), &main_source(metadata))
 }
 
+/// The name of the plugin crate's package. Cargo names its library like this, with underscores.
+pub fn plugin_package_name(metadata: &InstrumentMetadata) -> String {
+  format!("{}-plugin", metadata.handle)
+}
+
+/// Adds the plugin crate to the crate that `write_crate` has written. Both form one workspace, so they
+/// share `target/` and `Cargo.lock`.
+pub fn write_plugin_crate(crate_dir: &Path, metadata: &InstrumentMetadata, interfaces: PluginInterfaces) -> Result<()> {
+  ensure!(
+    metadata.handle != PLUGIN_ADAPTER,
+    "An instrument named '{PLUGIN_ADAPTER}' cannot be built as a plugin, which needs a dependency of that name; rename its handle"
+  );
+  add_workspace_member(crate_dir, PLUGIN_DIR)?;
+
+  let plugin_dir = crate_dir.join(PLUGIN_DIR);
+  let dependencies = [
+    CargoDependency {
+      key: PLUGIN_ADAPTER.to_string(),
+      specification: path_specification(&toolchain_crate_dir(PLUGIN_ADAPTER))?,
+    },
+    // Relative, so it is the instrument crate around it wherever the project lies.
+    CargoDependency { key: metadata.handle.clone(), specification: relative_path_specification("..") },
+  ];
+  let manifest = toml::Table::from_iter([
+    ("package".to_string(), package_table(&plugin_package_name(metadata), &metadata.version.to_string()).into()),
+    ("lib".to_string(), toml::Table::from_iter([("crate-type".to_string(), vec!["cdylib"].into())]).into()),
+    ("dependencies".to_string(), dependency_table(&dependencies).into()),
+  ]);
+  write_toml(&plugin_dir.join("Cargo.toml"), &manifest)?;
+  write_file(&plugin_dir.join("src/lib.rs"), &plugin_source(metadata, interfaces))
+}
+
 /// The name of the live host's package and executable.
 pub fn host_package_name(metadata: &InstrumentMetadata) -> String {
   format!("{}-live", metadata.handle)
@@ -172,24 +220,46 @@ fn with_toolchain(libraries: &[CargoDependency], toolchain: &[&str]) -> Result<V
 }
 
 fn write_manifest(crate_dir: &Path, name: &str, version: &str, dependencies: &[CargoDependency]) -> Result<()> {
-  let package = toml::Table::from_iter([
+  let manifest = toml::Table::from_iter([
+    ("package".to_string(), package_table(name, version).into()),
+    // Its own workspace, even when the instrument sits inside another one.
+    ("workspace".to_string(), toml::Table::new().into()),
+    ("dependencies".to_string(), dependency_table(dependencies).into()),
+  ]);
+  write_toml(&crate_dir.join("Cargo.toml"), &manifest)
+}
+
+fn add_workspace_member(crate_dir: &Path, member: &str) -> Result<()> {
+  let path = crate_dir.join("Cargo.toml");
+  let contents = fs::read_to_string(&path).wrap_err_with(|| format!("Cannot read {}", path.display()))?;
+  let mut manifest: toml::Table = contents.parse().wrap_err_with(|| format!("Cannot parse {}", path.display()))?;
+  let workspace = toml::Table::from_iter([("members".to_string(), vec![member].into())]);
+  manifest.insert("workspace".to_string(), workspace.into());
+  write_toml(&path, &manifest)
+}
+
+fn package_table(name: &str, version: &str) -> toml::Table {
+  toml::Table::from_iter([
     ("name".to_string(), name.into()),
     ("version".to_string(), version.into()),
     ("edition".to_string(), "2024".into()),
     ("publish".to_string(), false.into()),
-  ]);
-  let dependency_table = dependencies
+  ])
+}
+
+fn dependency_table(dependencies: &[CargoDependency]) -> toml::Table {
+  dependencies
     .iter()
     .map(|dependency| (dependency.key.clone(), dependency.specification.clone()))
-    .collect::<toml::Table>();
-  let cargo_toml = toml::Table::from_iter([
-    ("package".to_string(), package.into()),
-    // Its own workspace, even when the instrument sits inside another one.
-    ("workspace".to_string(), toml::Table::new().into()),
-    ("dependencies".to_string(), dependency_table.into()),
-  ]);
+    .collect()
+}
 
-  write_file(&crate_dir.join("Cargo.toml"), &format!("# {GENERATED_NOTICE}\n\n{}", toml::to_string(&cargo_toml)?))
+fn relative_path_specification(path: &str) -> toml::Value {
+  toml::Value::Table(toml::Table::from_iter([("path".to_string(), path.into())]))
+}
+
+fn write_toml(path: &Path, table: &toml::Table) -> Result<()> {
+  write_file(path, &format!("# {GENERATED_NOTICE}\n\n{}", toml::to_string(table)?))
 }
 
 /// The one place that writes `src/lib.rs`: the patch is a module of a library, so other crates can
@@ -220,6 +290,40 @@ fn main_source(metadata: &InstrumentMetadata) -> String {
      \x20   }}\n\
      \x20 }}\n\
      }}\n"
+  )
+}
+
+/// The type has a fixed name, so no handle can collide with what the file imports.
+fn plugin_source(metadata: &InstrumentMetadata, interfaces: PluginInterfaces) -> String {
+  let library = metadata.handle.replace('-', "_");
+  let InstrumentMetadata { name, creator_handle: creator, handle, .. } = metadata;
+  let id = format!("{creator}.{handle}");
+  let PluginInterfaces { midi_input, midi_output, audio_input } = interfaces;
+  format!(
+    "// {GENERATED_NOTICE}\n\
+     \n\
+     use kahuna_plugin::{{Instrument, IoNodeFactory, export_plugin}};\n\
+     use {library}::patch::Patch;\n\
+     \n\
+     struct PluginInstrument;\n\
+     \n\
+     impl Instrument for PluginInstrument {{\n\
+     \x20 const NAME: &'static str = {name:?};\n\
+     \x20 const CREATOR: &'static str = {creator:?};\n\
+     \x20 const ID: &'static str = {id:?};\n\
+     \x20 const VERSION: &'static str = env!(\"CARGO_PKG_VERSION\");\n\
+     \x20 const MIDI_INPUT: bool = {midi_input};\n\
+     \x20 const MIDI_OUTPUT: bool = {midi_output};\n\
+     \x20 const AUDIO_INPUT: bool = {audio_input};\n\
+     \n\
+     \x20 type Patch = Patch;\n\
+     \n\
+     \x20 fn build_patch(sample_rate: u32, max_buffer_size: usize, factory: &dyn IoNodeFactory) -> Patch {{\n\
+     \x20   Patch::new(sample_rate, max_buffer_size, factory)\n\
+     \x20 }}\n\
+     }}\n\
+     \n\
+     export_plugin!(PluginInstrument);\n"
   )
 }
 
@@ -368,6 +472,48 @@ mod tests {
     assert_eq!(read(&crate_dir, "src/catalog.json"), "{}");
     let main = read(&crate_dir, "src/main.rs");
     assert!(main.contains("kahuna_live::run_host(include_str!(\"catalog.json\"), registry::unit_registry())"), "{main}");
+  }
+
+  #[test]
+  fn the_plugin_crate_is_the_golden_one() {
+    let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("../golden_output");
+    let metadata = InstrumentMetadata::from_dir(&golden).unwrap();
+    let crate_dir = scratch_dir("plugin-golden");
+    write_crate(&crate_dir, &metadata, &[], "").unwrap();
+
+    write_plugin_crate(&crate_dir, &metadata, PluginInterfaces { midi_input: true, ..Default::default() }).unwrap();
+
+    let generated = read(&crate_dir, "plugin/src/lib.rs");
+    let expected = fs::read_to_string(golden.join("plugin/src/lib.rs")).unwrap();
+    assert_eq!(generated.strip_prefix(&format!("// {GENERATED_NOTICE}\n\n")), Some(expected.as_str()));
+  }
+
+  #[test]
+  fn the_plugin_crate_is_a_member_of_the_workspace_of_the_instrument_crate() {
+    let crate_dir = scratch_dir("plugin-manifest");
+    write_crate(&crate_dir, &metadata(), &[library("kahuna-std")], "").unwrap();
+
+    write_plugin_crate(&crate_dir, &metadata(), PluginInterfaces::default()).unwrap();
+
+    let root: toml::Table = read(&crate_dir, "Cargo.toml").parse().unwrap();
+    assert_eq!(root["workspace"]["members"].as_array().unwrap(), &[toml::Value::from("plugin")]);
+    assert!(read(&crate_dir, "Cargo.toml").starts_with(&format!("# {GENERATED_NOTICE}")));
+    let plugin: toml::Table = read(&crate_dir, "plugin/Cargo.toml").parse().unwrap();
+    assert_eq!(plugin["package"]["name"].as_str(), Some("my-synth-plugin"));
+    assert_eq!(plugin["lib"]["crate-type"][0].as_str(), Some("cdylib"));
+    assert_eq!(plugin["dependencies"]["my-synth"]["path"].as_str(), Some(".."));
+    let adapter = Path::new(plugin["dependencies"]["kahuna-plugin"]["path"].as_str().unwrap());
+    assert_eq!(adapter, toolchain_crate_dir("kahuna-plugin").canonicalize().unwrap());
+  }
+
+  #[test]
+  fn a_name_with_quotes_stays_a_string_literal() {
+    let mut named = metadata();
+    named.name = "The \"Big\" One".to_string();
+
+    let source = plugin_source(&named, PluginInterfaces::default());
+
+    assert!(source.contains(r#"const NAME: &'static str = "The \"Big\" One";"#), "{source}");
   }
 
   #[test]

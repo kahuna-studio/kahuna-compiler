@@ -1,9 +1,9 @@
 use kahuna_plugin::{Instrument, IoNodeFactory, export_plugin};
 use kahuna_synth::patch::Patch;
 
-struct KahunaSynth;
+struct PluginInstrument;
 
-impl Instrument for KahunaSynth {
+impl Instrument for PluginInstrument {
   const NAME: &'static str = "kahuna-synth";
   const CREATOR: &'static str = "kahuna-studio";
   const ID: &'static str = "kahuna-studio.kahuna-synth";
@@ -19,4 +19,4 @@ impl Instrument for KahunaSynth {
   }
 }
 
-export_plugin!(KahunaSynth);
+export_plugin!(PluginInstrument);

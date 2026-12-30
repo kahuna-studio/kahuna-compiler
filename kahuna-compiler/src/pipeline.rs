@@ -5,12 +5,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use eyre::{Result, WrapErr};
+use eyre::{ensure, eyre, Result, WrapErr};
 
 use crate::compilation_steps::catalog_description::catalog_description::{describe_libraries, CatalogDescription};
-use crate::compilation_steps::cargo_runner::cargo_runner::{build_release, cargo_program};
+use crate::compilation_steps::cargo_runner::cargo_runner::{build_products, build_release, cargo_program, Build, Products};
 use crate::compilation_steps::output_files::output_files::{ensure_gitignore, install_executable};
-use crate::compilation_steps::crate_writer::crate_writer::{clean_project, crate_dir, host_package_name, write_crate, write_host_crate};
+use crate::compilation_steps::crate_writer::crate_writer::{clean_project, crate_dir, host_package_name, plugin_package_name, write_crate, write_host_crate, write_plugin_crate, PluginInterfaces, PLUGIN_DIR};
+use crate::compilation_steps::plugin_bundle::plugin_bundle::{install_plugin, Platform, PluginFormat};
 use crate::compilation_steps::registry_generator::registry_generator::generate_registry_source;
 use kahuna_patch::instrument::InstrumentMetadata;
 use semver::Version;
@@ -20,7 +21,7 @@ use kahuna_patch::analysis::analyze;
 use kahuna_patch::ranges::PortRanges;
 use kahuna_patch::catalog::StaticCatalog;
 use kahuna_patch::diagnostics::{Diagnostic, Diagnostics};
-use kahuna_patch::patch_graph::PatchGraph;
+use kahuna_patch::patch_graph::{InterfaceKind, Node, PatchGraph};
 
 /// The file in the instrument directory that holds the patch.
 pub const PATCH_FILE: &str = "patch.json";
@@ -215,56 +216,131 @@ fn is_inside_default_dir(instrument_dir: &Path, output_dir: &Path) -> bool {
   matches!((default, output), (Ok(default), Ok(output)) if output.starts_with(&default))
 }
 
+/// What `build_instrument` can make of an instrument.
+#[derive(Debug, Clone, Copy, PartialEq, clap::ValueEnum)]
+pub enum BuildTarget {
+  /// An executable with its own audio and MIDI connection
+  Standalone,
+  /// A CLAP plugin
+  Clap,
+  /// A VST3 plugin
+  Vst3,
+}
+
+impl BuildTarget {
+  fn plugin_format(self) -> Option<PluginFormat> {
+    match self {
+      BuildTarget::Standalone => None,
+      BuildTarget::Clap => Some(PluginFormat::Clap),
+      BuildTarget::Vst3 => Some(PluginFormat::Vst3),
+    }
+  }
+}
+
+/// A finished result of a build in `{output_dir}/bin/`.
+#[derive(Debug, PartialEq)]
+pub struct Artifact {
+  pub target: BuildTarget,
+  /// The executable or the plugin; a plugin can be a directory.
+  pub path: PathBuf,
+}
+
 #[derive(Debug)]
 pub struct BuildReport {
   /// The instrument handle from instrument.toml.
   pub instrument_handle: String,
   /// `{output_dir}/rust`: the generated crate.
   pub crate_dir: PathBuf,
-  /// The copy of the executable in `{output_dir}/bin/{instrument_handle}`: the file to start.
-  pub artifact: PathBuf,
-  /// The executable in cargo's own `target/` directory.
-  pub executable: PathBuf,
+  /// One for each requested target.
+  pub artifacts: Vec<Artifact>,
   /// Units patches can't use yet, with the reason. Warnings, not errors.
   pub unsupported_units: Vec<String>,
   /// Warnings about the patch.
   pub warnings: Vec<Diagnostic>,
 }
 
-/// Generates the crate with `generate_instrument_crate`, builds it with `cargo build --release` and
-/// copies the executable to `{output_dir}/bin/{instrument_handle}`. Cargo's progress and compiler messages go to
-/// stderr while it runs. When the build fails, the error says where the generated code is, because
-/// that is what the compiler messages refer to, and the executable of an earlier build stays.
+/// Generates the crate with `generate_instrument_crate`, for plugin targets adds the plugin crate, builds
+/// with `cargo build --release` and puts what `targets` ask for into `{output_dir}/bin/`. Cargo's progress
+/// and compiler messages go to stderr while it runs. When the build fails, the error says where the
+/// generated code is, because that is what the compiler messages refer to, and the results of an earlier
+/// build stay.
 ///
 /// An instrument that generates into the default `{instrument_dir}/.kahuna` and has no `.gitignore`
 /// gets one that ignores `.kahuna/`; an existing `.gitignore` is left alone.
-pub fn build_instrument(instrument_dir: &Path, output_dir: &Path) -> Result<BuildReport> {
-  build_instrument_with_cargo(&cargo_program(), instrument_dir, output_dir)
+pub fn build_instrument(instrument_dir: &Path, output_dir: &Path, targets: &[BuildTarget]) -> Result<BuildReport> {
+  build_instrument_with_cargo(&cargo_program(), instrument_dir, output_dir, targets)
 }
 
-fn build_instrument_with_cargo(cargo: &OsStr, instrument_dir: &Path, output_dir: &Path) -> Result<BuildReport> {
-  let generated = generate_instrument_crate(instrument_dir, output_dir)?;
+fn build_instrument_with_cargo(cargo: &OsStr, instrument_dir: &Path, output_dir: &Path, targets: &[BuildTarget]) -> Result<BuildReport> {
+  let targets = without_repetitions(targets);
+  ensure!(!targets.is_empty(), "There is no target to build");
+  let compiled = compile_patch(instrument_dir, output_dir)?;
+  let metadata = &compiled.metadata;
+  let crate_dir = crate_dir(output_dir);
+  write_crate(&crate_dir, metadata, &compiled.resolved.dependencies, &compiled.source)?;
+  let builds_plugin = targets.iter().any(|target| target.plugin_format().is_some());
+  if builds_plugin {
+    write_plugin_crate(&crate_dir, metadata, compiled.interfaces)?;
+  }
+
   let output_dir = output_dir.canonicalize().wrap_err_with(|| format!("Cannot access {}", output_dir.display()))?;
   if is_default_output_dir(instrument_dir, &output_dir) {
     ensure_gitignore(instrument_dir)?;
   }
-  let executable = build_release(cargo, &generated.crate_dir, &generated.instrument_handle).wrap_err_with(|| {
+  let products = compile_with_cargo(cargo, &crate_dir, metadata, &targets).wrap_err_with(|| {
     format!(
       "Cannot build '{}': cargo failed on the generated crate. Errors refer to {}, generated from {}",
-      generated.instrument_handle,
-      generated.crate_dir.join("src/patch.rs").display(),
+      metadata.handle,
+      crate_dir.join("src/patch.rs").display(),
       instrument_dir.join(PATCH_FILE).display()
     )
   })?;
-  let artifact = install_executable(&executable, &output_dir, &generated.instrument_handle)?;
+  let artifacts = targets
+    .iter()
+    .map(|&target| install(&products, &output_dir, metadata, target))
+    .collect::<Result<_>>()?;
   Ok(BuildReport {
-    instrument_handle: generated.instrument_handle,
-    crate_dir: generated.crate_dir,
-    artifact,
-    executable,
-    unsupported_units: generated.unsupported_units,
-    warnings: generated.warnings,
+    instrument_handle: compiled.metadata.handle,
+    crate_dir,
+    artifacts,
+    unsupported_units: compiled.resolved.unsupported_units,
+    warnings: compiled.warnings,
   })
+}
+
+/// The targets in the order they were first named.
+fn without_repetitions(targets: &[BuildTarget]) -> Vec<BuildTarget> {
+  let mut unique = Vec::new();
+  for &target in targets {
+    if !unique.contains(&target) {
+      unique.push(target);
+    }
+  }
+  unique
+}
+
+/// Runs cargo once for all targets, on the plugin crate alone when no executable is wanted.
+fn compile_with_cargo(cargo: &OsStr, crate_dir: &Path, metadata: &InstrumentMetadata, targets: &[BuildTarget]) -> Result<Products> {
+  let standalone = targets.contains(&BuildTarget::Standalone);
+  let plugin = targets.iter().any(|target| target.plugin_format().is_some());
+  let plugin_dir = crate_dir.join(PLUGIN_DIR);
+  let plugin_package = plugin_package_name(metadata);
+  let build = Build {
+    crate_dir: if standalone { crate_dir } else { &plugin_dir },
+    whole_workspace: standalone && plugin,
+    executable: standalone.then_some(metadata.handle.as_str()),
+    library: plugin.then_some(plugin_package.as_str()),
+  };
+  build_products(cargo, build)
+}
+
+fn install(products: &Products, output_dir: &Path, metadata: &InstrumentMetadata, target: BuildTarget) -> Result<Artifact> {
+  let built = |path: &Option<PathBuf>| path.clone().ok_or_else(|| eyre!("cargo has not built what {target:?} needs"));
+  let path = match target.plugin_format() {
+    None => install_executable(&built(&products.executable)?, output_dir, &metadata.handle)?,
+    Some(format) => install_plugin(&built(&products.library)?, output_dir, metadata, format, Platform::host())?,
+  };
+  Ok(Artifact { target, path })
 }
 
 fn is_default_output_dir(instrument_dir: &Path, output_dir: &Path) -> bool {
@@ -274,6 +350,7 @@ fn is_default_output_dir(instrument_dir: &Path, output_dir: &Path) -> bool {
 struct CompiledPatch {
   metadata: InstrumentMetadata,
   source: String,
+  interfaces: PluginInterfaces,
   resolved: ResolvedLibraries,
   warnings: Vec<Diagnostic>,
 }
@@ -283,7 +360,17 @@ fn compile_patch(instrument_dir: &Path, output_dir: &Path) -> Result<CompiledPat
   let cannot_compile = || format!("Cannot compile {}", instrument_dir.join(PATCH_FILE).display());
   let analyzed = analyze(&graph, &resolved.catalog).wrap_err_with(cannot_compile)?;
   let source = generate_patch_source(&analyzed).wrap_err_with(cannot_compile)?;
-  Ok(CompiledPatch { metadata, source, warnings: analyzed.warnings, resolved })
+  Ok(CompiledPatch { metadata, source, interfaces: plugin_interfaces(&graph), warnings: analyzed.warnings, resolved })
+}
+
+/// Interfaces are never inside a region, so the nodes of the patch itself are all there are.
+fn plugin_interfaces(graph: &PatchGraph) -> PluginInterfaces {
+  let has = |kind| graph.nodes.iter().any(|node| matches!(node, Node::Interface { interface, .. } if *interface == kind));
+  PluginInterfaces {
+    midi_input: has(InterfaceKind::MidiIn),
+    midi_output: has(InterfaceKind::MidiOut),
+    audio_input: has(InterfaceKind::AudioIn),
+  }
 }
 
 struct Inputs {
@@ -487,13 +574,13 @@ echo "{\"reason\":\"compiler-artifact\",\"target\":{\"kind\":[\"bin\"],\"name\":
       let cargo = fake_cargo("report", BUILDS_AN_EXECUTABLE);
       let output_dir = output_dir("report");
 
-      let report = build_instrument_with_cargo(cargo.as_os_str(), &golden_synth(), &output_dir).unwrap();
+      let report = build_instrument_with_cargo(cargo.as_os_str(), &golden_synth(), &output_dir, &[BuildTarget::Standalone]).unwrap();
 
       assert_eq!(report.instrument_handle, "golden-synth");
       assert_eq!(report.crate_dir, output_dir.join("rust"));
-      assert_eq!(report.executable, cargo.parent().unwrap().join("golden-synth"));
-      assert_eq!(report.artifact, output_dir.canonicalize().unwrap().join("bin").join(format!("golden-synth{}", std::env::consts::EXE_SUFFIX)));
-      assert_eq!(fs::read_to_string(&report.artifact).unwrap(), "built");
+      let path = output_dir.canonicalize().unwrap().join("bin").join(format!("golden-synth{}", std::env::consts::EXE_SUFFIX));
+      assert_eq!(report.artifacts, [Artifact { target: BuildTarget::Standalone, path: path.clone() }]);
+      assert_eq!(fs::read_to_string(path).unwrap(), "built");
       assert!(report.crate_dir.join("src/patch.rs").is_file());
     }
 
@@ -501,10 +588,10 @@ echo "{\"reason\":\"compiler-artifact\",\"target\":{\"kind\":[\"bin\"],\"name\":
     fn a_failed_build_leaves_the_executable_of_the_earlier_build() {
       let output_dir = output_dir("keeps-artifact");
       let working = fake_cargo("keeps-artifact", BUILDS_AN_EXECUTABLE);
-      let artifact = build_instrument_with_cargo(working.as_os_str(), &golden_synth(), &output_dir).unwrap().artifact;
+      let artifact = build_instrument_with_cargo(working.as_os_str(), &golden_synth(), &output_dir, &[BuildTarget::Standalone]).unwrap().artifacts.remove(0).path;
       let failing = fake_cargo("keeps-artifact-failing", "exit 101");
 
-      assert!(build_instrument_with_cargo(failing.as_os_str(), &golden_synth(), &output_dir).is_err());
+      assert!(build_instrument_with_cargo(failing.as_os_str(), &golden_synth(), &output_dir, &[BuildTarget::Standalone]).is_err());
 
       assert_eq!(fs::read_to_string(artifact).unwrap(), "built");
     }
@@ -516,8 +603,8 @@ echo "{\"reason\":\"compiler-artifact\",\"target\":{\"kind\":[\"bin\"],\"name\":
       let with = golden_synth_with_patch("gitignore-with", |patch| patch.to_string());
       fs::write(with.join(".gitignore"), "target/\n").unwrap();
 
-      build_instrument_with_cargo(cargo.as_os_str(), &without, &without.join(GENERATED_DIR)).unwrap();
-      build_instrument_with_cargo(cargo.as_os_str(), &with, &with.join(GENERATED_DIR)).unwrap();
+      build_instrument_with_cargo(cargo.as_os_str(), &without, &without.join(GENERATED_DIR), &[BuildTarget::Standalone]).unwrap();
+      build_instrument_with_cargo(cargo.as_os_str(), &with, &with.join(GENERATED_DIR), &[BuildTarget::Standalone]).unwrap();
 
       assert_eq!(fs::read_to_string(without.join(".gitignore")).unwrap(), ".kahuna/\n");
       assert_eq!(fs::read_to_string(with.join(".gitignore")).unwrap(), "target/\n");
@@ -528,7 +615,7 @@ echo "{\"reason\":\"compiler-artifact\",\"target\":{\"kind\":[\"bin\"],\"name\":
       let cargo = fake_cargo("no-gitignore", BUILDS_AN_EXECUTABLE);
       let instrument = golden_synth_with_patch("no-gitignore", |patch| patch.to_string());
 
-      build_instrument_with_cargo(cargo.as_os_str(), &instrument, &output_dir("no-gitignore-out")).unwrap();
+      build_instrument_with_cargo(cargo.as_os_str(), &instrument, &output_dir("no-gitignore-out"), &[BuildTarget::Standalone]).unwrap();
 
       assert!(!instrument.join(".gitignore").exists());
     }
@@ -538,7 +625,7 @@ echo "{\"reason\":\"compiler-artifact\",\"target\":{\"kind\":[\"bin\"],\"name\":
       let cargo = fake_cargo("failure", "exit 101");
       let output_dir = output_dir("failure");
 
-      let error = build_instrument_with_cargo(cargo.as_os_str(), &golden_synth(), &output_dir).unwrap_err();
+      let error = build_instrument_with_cargo(cargo.as_os_str(), &golden_synth(), &output_dir, &[BuildTarget::Standalone]).unwrap_err();
 
       let message = format!("{error:#}");
       assert!(message.contains(&output_dir.join("rust/src/patch.rs").display().to_string()), "{message}");
@@ -552,7 +639,7 @@ echo "{\"reason\":\"compiler-artifact\",\"target\":{\"kind\":[\"bin\"],\"name\":
       let cargo = fake_cargo("never-started", &format!("touch '{}'", marker.display()));
       let broken = golden_synth_with_patch("never-started", |patch| patch.replace("kahuna-std/sine", "kahuna-std/does-not-exist"));
 
-      assert!(build_instrument_with_cargo(cargo.as_os_str(), &broken, &output_dir("never-started")).is_err());
+      assert!(build_instrument_with_cargo(cargo.as_os_str(), &broken, &output_dir("never-started"), &[BuildTarget::Standalone]).is_err());
 
       assert!(!marker.exists(), "cargo must not run for a patch that does not compile");
     }
@@ -563,11 +650,25 @@ echo "{\"reason\":\"compiler-artifact\",\"target\":{\"kind\":[\"bin\"],\"name\":
   #[test]
   #[ignore = "runs cargo build --release on the generated crate"]
   fn building_the_golden_instrument_produces_an_executable() {
-    let report = build_instrument(&golden_synth(), &output_dir("real-build")).unwrap();
+    let report = build_instrument(&golden_synth(), &output_dir("real-build"), &[BuildTarget::Standalone]).unwrap();
 
-    assert!(report.executable.is_file(), "{}", report.executable.display());
-    assert!(report.artifact.is_file(), "{}", report.artifact.display());
-    assert!(report.artifact.ends_with(format!("bin/golden-synth{}", std::env::consts::EXE_SUFFIX)));
+    let artifact = &report.artifacts[0].path;
+    assert!(artifact.is_file(), "{}", artifact.display());
+    assert!(artifact.ends_with(format!("bin/golden-synth{}", std::env::consts::EXE_SUFFIX)));
+  }
+
+  /// Slow: like `building_the_golden_instrument_produces_an_executable`.
+  #[test]
+  #[ignore = "runs cargo build --release on the generated crates"]
+  fn building_the_golden_instrument_produces_all_targets() {
+    let targets = [BuildTarget::Standalone, BuildTarget::Clap, BuildTarget::Vst3];
+
+    let report = build_instrument(&golden_synth(), &output_dir("all-targets"), &targets).unwrap();
+
+    assert_eq!(report.artifacts.len(), 3);
+    for artifact in &report.artifacts {
+      assert!(artifact.path.exists(), "{}", artifact.path.display());
+    }
   }
 
   /// Slow: needs the toolchain's dependencies (cpal, midir) and, on Linux, the ALSA headers
