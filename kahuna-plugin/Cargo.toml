@@ -8,3 +8,7 @@ description = "Runs a compiled Kahuna patch as a CLAP or VST3 plugin."
 kahuna-core = { path = "../kahuna-core" }
 # No `editor`: an instrument has no UI of its own yet, hosts show their generic one.
 nice-plug = { version = "0.4.2", default-features = false, features = ["vst3"] }
+
+[features]
+# Ends the process when `process` or `reset` allocate. Only in builds with debug assertions.
+assert_process_allocs = ["nice-plug/assert_process_allocs"]

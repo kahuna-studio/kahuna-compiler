@@ -7,9 +7,8 @@
 use crate::player::PlayerEvent;
 use kahuna_core::io_nodes::{AudioInputNode, AudioOutputNode, IoNodeFactory, MidiInputNode, MidiOutputNode};
 use kahuna_core::midi::MidiEvent;
+use kahuna_core::patch::EVENT_CAPACITY;
 use std::sync::{Arc, Mutex};
-
-const EVENT_CAPACITY: usize = 1024;
 
 /// Creates the nodes and is the other end of them. Everything runs on the audio thread, so the locks,
 /// which the node traits require by being `Send`, are never contended.
@@ -37,6 +36,12 @@ impl HostIo {
       PlayerEvent::Midi(event) => received.push(event),
       PlayerEvent::ReleaseAll => received.extend((0..128).map(|note| MidiEvent::NoteOff { note })),
     }
+  }
+
+  /// Forgets the events that have not been passed on yet.
+  pub fn clear(&self) {
+    self.received.lock().unwrap().clear();
+    self.sent.lock().unwrap().clear();
   }
 
   /// Takes what the MIDI output of the patch has sent.

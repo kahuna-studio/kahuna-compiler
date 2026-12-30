@@ -2,6 +2,9 @@ use kahuna_core::midi::MidiEvent;
 use kahuna_core::{ModuleEnv, Unipolar};
 use kahuna_unit::kahuna_converter;
 
+/// How many different notes there are, so the list of the held ones never grows.
+const NOTES: usize = 128;
+
 /// Turns MIDI events into the velocity (strike strength) of the most recently pressed note, scaled to 0.0..=1.0.
 ///
 /// After the last key is released the value is held, so a release phase still follows the strength of the last note.
@@ -20,9 +23,14 @@ pub struct MidiEventToVelocityParameter {
 impl MidiEventToVelocityParameter {
     pub fn init(_module_env: &ModuleEnv) -> Self {
         Self {
-            active_notes: Vec::new(),
+            active_notes: Vec::with_capacity(NOTES),
             last_velocity: 0.0,
         }
+    }
+
+    pub fn reset(&mut self, _module_env: &ModuleEnv) {
+        self.active_notes.clear();
+        self.last_velocity = 0.0;
     }
 
     pub fn process(&mut self, midi_events: &[MidiEvent], out: &mut f32) {

@@ -55,11 +55,15 @@ impl PatchState {
         max_buffer_size: usize,
     ) -> Self {
         Self {
-            midi_in_0__midi_events: Vec::new(),
+            midi_in_0__midi_events: Vec::with_capacity(
+                kahuna_core::patch::EVENT_CAPACITY,
+            ),
             sine_lfo__out: vec![Default::default(); max_buffer_size],
             noise_0__out: vec![Default::default(); max_buffer_size],
             clamp_0__out: vec![Default::default(); max_buffer_size],
-            poly_0__out: (0..poly_0_lanes).map(|_| Vec::new()).collect(),
+            poly_0__out: (0..poly_0_lanes)
+                .map(|_| Vec::with_capacity(kahuna_core::patch::EVENT_CAPACITY))
+                .collect(),
             poly_0__to_freq_0__out: vec![Default::default(); poly_0_lanes],
             poly_0__to_gate_0__out: vec![Default::default(); poly_0_lanes],
             poly_0__to_velocity_0__out: vec![Default::default(); poly_0_lanes],
@@ -92,7 +96,7 @@ impl PatchState {
             poly_0__multiply_0__out: LaneBuffer::new(poly_0_lanes, max_buffer_size),
             merge_1__out: vec![Default::default(); max_buffer_size],
             merge_frequency__out: Default::default(),
-            merge_events__out: Vec::new(),
+            merge_events__out: Vec::with_capacity(kahuna_core::patch::EVENT_CAPACITY),
             to_gate_1__out: Default::default(),
             adsr_1__envelope: vec![Default::default(); max_buffer_size],
             adsr_2__envelope: vec![Default::default(); max_buffer_size],
@@ -130,6 +134,7 @@ pub struct Patch {
     adsr_2: kahuna_std::modules::adsr_envelope::AdsrEnvelope,
     sine_0: kahuna_std::modules::sine_osc::SineOsc,
     audio_out_0: Box<dyn AudioOutputNode>,
+    module_env: ModuleEnv,
     state: PatchState,
 }
 impl Patch {
@@ -198,6 +203,7 @@ impl Patch {
             adsr_2: kahuna_std::modules::adsr_envelope::AdsrEnvelope::new(&env),
             sine_0: kahuna_std::modules::sine_osc::SineOsc::new(&env),
             audio_out_0: factory.create_audio_out(),
+            module_env: env,
             state: PatchState::new(poly_0_lanes, unison_0_lanes, max_buffer_size),
         }
     }
@@ -494,5 +500,41 @@ impl KahunaPatch for Patch {
         }
         self.audio_out_0
             .process(&self.state.add_1__out[..frames], &self.state.add_1__out[..frames]);
+    }
+    fn reset(&mut self) {
+        KahunaModule::restart(&mut self.sine_lfo, &self.module_env);
+        KahunaModule::restart(&mut self.noise_0, &self.module_env);
+        KahunaRegion::restart(&mut self.poly_0, &self.module_env, self.poly_0_lanes);
+        for unit in &mut self.poly_0__to_freq_0 {
+            KahunaConverter::restart(unit, &self.module_env);
+        }
+        for unit in &mut self.poly_0__to_gate_0 {
+            KahunaConverter::restart(unit, &self.module_env);
+        }
+        for unit in &mut self.poly_0__to_velocity_0 {
+            KahunaConverter::restart(unit, &self.module_env);
+        }
+        for unit in &mut self.poly_0__noise_1 {
+            KahunaModule::restart(unit, &self.module_env);
+        }
+        for unit in &mut self.poly_0__adsr_0 {
+            KahunaModule::restart(unit, &self.module_env);
+        }
+        for unit in &mut self.poly_0__unison_0 {
+            KahunaRegion::restart(unit, &self.module_env, self.unison_0_lanes);
+        }
+        for unit in &mut self.unison_0__saw_0 {
+            KahunaModule::restart(unit, &self.module_env);
+        }
+        for unit in &mut self.unison_0__noise_2 {
+            KahunaModule::restart(unit, &self.module_env);
+        }
+        for unit in &mut self.poly_0__filter_0 {
+            KahunaModule::restart(unit, &self.module_env);
+        }
+        KahunaConverter::restart(&mut self.to_gate_1, &self.module_env);
+        KahunaModule::restart(&mut self.adsr_1, &self.module_env);
+        KahunaModule::restart(&mut self.adsr_2, &self.module_env);
+        KahunaModule::restart(&mut self.sine_0, &self.module_env);
     }
 }

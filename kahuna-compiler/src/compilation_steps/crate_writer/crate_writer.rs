@@ -297,7 +297,7 @@ fn main_source(metadata: &InstrumentMetadata) -> String {
 fn plugin_source(metadata: &InstrumentMetadata, interfaces: PluginInterfaces) -> String {
   let library = metadata.handle.replace('-', "_");
   let InstrumentMetadata { name, creator_handle: creator, handle, .. } = metadata;
-  let id = format!("{creator}.{handle}");
+  let id = format!("kahuna.{creator}.{handle}");
   let PluginInterfaces { midi_input, midi_output, audio_input } = interfaces;
   format!(
     "// {GENERATED_NOTICE}\n\

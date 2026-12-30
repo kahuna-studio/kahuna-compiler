@@ -2,6 +2,9 @@ use kahuna_core::midi::MidiEvent;
 use kahuna_core::ModuleEnv;
 use kahuna_unit::kahuna_converter;
 
+/// How many different notes there are, so the list of the held ones never grows.
+const NOTES: usize = 128;
+
 #[kahuna_converter(id = "to-gate")]
 pub struct MidiEventToGateParameter {
     active_notes: Vec<u8>,
@@ -16,8 +19,12 @@ pub struct MidiEventToGateParameter {
 impl MidiEventToGateParameter {
     pub fn init(_module_env: &ModuleEnv) -> Self {
         Self {
-            active_notes: Vec::new(),
+            active_notes: Vec::with_capacity(NOTES),
         }
+    }
+
+    pub fn reset(&mut self, _module_env: &ModuleEnv) {
+        self.active_notes.clear();
     }
 
     pub fn process(&mut self, midi_events: &[MidiEvent], out: &mut bool) {

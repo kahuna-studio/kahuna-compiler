@@ -107,6 +107,7 @@ fn expand_module(attribute: proc_macro2::TokenStream, item: proc_macro2::TokenSt
     let outputs_name = format_ident!("{}Outputs", struct_name);
     let value_type_items = module.ports.iter().map(|port| generate_value_type_items(struct_name, port));
 
+    let restart = restart_method(struct_name, false);
     Ok(quote! {
         #(#struct_attributes)*
         #visibility struct #struct_name {
@@ -146,6 +147,8 @@ fn expand_module(attribute: proc_macro2::TokenStream, item: proc_macro2::TokenSt
             fn new(env: &kahuna_core::ModuleEnv) -> Self {
                 Self::init(env)
             }
+
+            #restart
         }
 
         #adapter
@@ -170,6 +173,7 @@ fn expand_converter(attribute: proc_macro2::TokenStream, item: proc_macro2::Toke
     let value_type_items = converter.ports.iter().map(|port| generate_value_type_items(struct_name, port));
     let adapter = adapter::converter(struct_name, &converter);
 
+    let restart = restart_method(struct_name, false);
     Ok(quote! {
         #(#struct_attributes)*
         #visibility struct #struct_name {
@@ -186,6 +190,8 @@ fn expand_converter(attribute: proc_macro2::TokenStream, item: proc_macro2::Toke
             fn new(env: &kahuna_core::ModuleEnv) -> Self {
                 Self::init(env)
             }
+
+            #restart
         }
 
         #adapter
@@ -210,6 +216,7 @@ fn expand_region(attribute: proc_macro2::TokenStream, item: proc_macro2::TokenSt
     let value_type_items = region.ports.iter().map(|port| generate_value_type_items(struct_name, port));
     let adapter = adapter::region(struct_name, &region);
 
+    let restart = restart_method(struct_name, true);
     Ok(quote! {
         #(#struct_attributes)*
         #visibility struct #struct_name {
@@ -226,10 +233,34 @@ fn expand_region(attribute: proc_macro2::TokenStream, item: proc_macro2::TokenSt
             fn new(env: &kahuna_core::ModuleEnv, lanes: usize) -> Self {
                 Self::init(env, lanes)
             }
+
+            #restart
         }
 
         #adapter
     })
+}
+
+/// `restart` of a unit. It calls `reset`, which is the method of the unit if it has one, since inherent
+/// methods take precedence, and otherwise the one of the local trait, which runs `init` again.
+fn restart_method(struct_name: &syn::Ident, has_lanes: bool) -> proc_macro2::TokenStream {
+    let (lanes_parameter, lanes_argument) = match has_lanes {
+        true => (quote!(, lanes: usize), quote!(, lanes)),
+        false => (quote!(), quote!()),
+    };
+    quote! {
+        fn restart(&mut self, env: &kahuna_core::ModuleEnv #lanes_parameter) {
+            trait ResetByInit {
+                fn reset(&mut self, env: &kahuna_core::ModuleEnv #lanes_parameter);
+            }
+            impl ResetByInit for #struct_name {
+                fn reset(&mut self, env: &kahuna_core::ModuleEnv #lanes_parameter) {
+                    *self = Self::init(env #lanes_argument);
+                }
+            }
+            self.reset(env #lanes_argument)
+        }
+    }
 }
 
 fn expand_mix(item: proc_macro2::TokenStream) -> syn::Result<proc_macro2::TokenStream> {

@@ -68,6 +68,12 @@ impl<I: Instrument> Plugin for KahunaPlugin<I> {
     true
   }
 
+  fn reset(&mut self) {
+    if let Some(player) = self.player.as_mut() {
+      player.reset();
+    }
+  }
+
   fn process(
     &mut self,
     buffer: &mut Buffer,

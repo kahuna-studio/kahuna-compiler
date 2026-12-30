@@ -1,7 +1,7 @@
 use kahuna_core::io_nodes::{AudioOutputNode, IoNodeFactory, MidiInputNode};
 use kahuna_core::lane_buffer::LaneBuffer;
 use kahuna_core::midi::MidiEvent;
-use kahuna_core::patch::KahunaPatch;
+use kahuna_core::patch::{EVENT_CAPACITY, KahunaPatch};
 use kahuna_core::{KahunaConverter, KahunaModule, KahunaRegion, ModuleEnv};
 use kahuna_std::converters::midi_event_to_frequency_parameter::MidiEventToFrequencyParameter;
 use kahuna_std::converters::midi_event_to_gate_parameter::MidiEventToGateParameter;
@@ -24,8 +24,10 @@ pub struct PatchState {
 impl PatchState {
     pub fn new(poly_0_lanes: usize, max_buffer_size: usize) -> Self {
         Self {
-            midi_in_0__midi_events: Vec::new(),
-            poly_0__out: (0..poly_0_lanes).map(|_| Vec::new()).collect(),
+            midi_in_0__midi_events: Vec::with_capacity(EVENT_CAPACITY),
+            poly_0__out: (0..poly_0_lanes)
+                .map(|_| Vec::with_capacity(EVENT_CAPACITY))
+                .collect(),
             poly_0__midi_events_to_frequency_parameter_0__out: vec![0.0; poly_0_lanes],
             poly_0__sine_osc_0__out: LaneBuffer::new(poly_0_lanes, max_buffer_size),
             poly_0__midi_events_to_gate_parameter_0__out: vec![false; poly_0_lanes],
@@ -48,6 +50,7 @@ pub struct Patch {
     poly_0__adsr_envelope_0: Vec<AdsrEnvelope>,
     audio_out_0: Box<dyn AudioOutputNode>,
 
+    module_env: ModuleEnv,
     state: PatchState,
 }
 
@@ -82,6 +85,8 @@ impl Patch {
                 .collect(),
 
             audio_out_0: factory.create_audio_out(),
+
+            module_env: env,
 
             state: PatchState::new(poly_0_lanes, max_buffer_size),
         }
@@ -157,5 +162,24 @@ impl KahunaPatch for Patch {
             &self.state.merge__out[..frames],
             &self.state.merge__out[..frames],
         );
+    }
+    fn reset(&mut self) {
+        KahunaRegion::restart(&mut self.poly_0, &self.module_env, self.poly_0_lanes);
+
+        for converter in &mut self.poly_0__midi_events_to_frequency_parameter_0 {
+            KahunaConverter::restart(converter, &self.module_env);
+        }
+
+        for module in &mut self.poly_0__sine_osc_0 {
+            KahunaModule::restart(module, &self.module_env);
+        }
+
+        for converter in &mut self.poly_0__midi_events_to_gate_parameter_0 {
+            KahunaConverter::restart(converter, &self.module_env);
+        }
+
+        for module in &mut self.poly_0__adsr_envelope_0 {
+            KahunaModule::restart(module, &self.module_env);
+        }
     }
 }

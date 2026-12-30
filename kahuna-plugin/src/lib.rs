@@ -19,7 +19,7 @@ pub trait Instrument: Send + 'static {
   const NAME: &'static str;
   /// Who made the instrument; hosts show it as the vendor.
   const CREATOR: &'static str;
-  /// `{creator}.{handle}`. Hosts find the plugin of a saved project by it, so it never changes.
+  /// `kahuna.{creator}.{handle}`. Hosts find the plugin of a saved project by it, so it never changes.
   const ID: &'static str;
   const VERSION: &'static str;
 

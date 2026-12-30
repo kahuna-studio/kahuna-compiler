@@ -32,6 +32,12 @@ impl<P: KahunaPatch> Player<P> {
     Self { patch, io, max_buffer_size }
   }
 
+  /// Forgets everything that has happened so far.
+  pub fn reset(&mut self) {
+    self.io.clear();
+    self.patch.reset();
+  }
+
   /// Renders one block of the host in place: `left` and `right` hold the audio input and receive the
   /// output. A patch reads its events once per call, so the block is split at every event, which
   /// makes notes start on their frame.
@@ -86,6 +92,7 @@ mod tests {
     audio_in: Box<dyn AudioInputNode>,
     audio_out: Box<dyn AudioOutputNode>,
     calls: Vec<(usize, usize)>,
+    resets: usize,
   }
 
   impl KahunaPatch for RecordingPatch {
@@ -99,6 +106,10 @@ mod tests {
       left.iter_mut().chain(right.iter_mut()).for_each(|sample| *sample *= 0.5);
       self.audio_out.process(&left, &right);
     }
+
+    fn reset(&mut self) {
+      self.resets += 1;
+    }
   }
 
   fn player(max_buffer_size: usize) -> Player<RecordingPatch> {
@@ -108,6 +119,7 @@ mod tests {
       audio_in: factory.create_audio_in(),
       audio_out: factory.create_audio_out(),
       calls: Vec::new(),
+      resets: 0,
     })
   }
 
@@ -151,6 +163,19 @@ mod tests {
     render(&mut player, 10, Vec::new());
 
     assert_eq!(player.patch.calls, [(10, 0), (10, 1)]);
+  }
+
+  #[test]
+  fn a_reset_reaches_the_patch_and_drops_events_that_wait_for_it() {
+    let mut player = player(512);
+    render(&mut player, 10, vec![note_on(10)]);
+
+    player.reset();
+    // The patch got the waiting event into its input, but has not read it yet.
+    render(&mut player, 10, Vec::new());
+
+    assert_eq!(player.patch.resets, 1);
+    assert_eq!(player.patch.calls, [(10, 0), (10, 0)]);
   }
 
   #[test]

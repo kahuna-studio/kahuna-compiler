@@ -172,6 +172,10 @@ pub trait KahunaModule: Sized {
     const ID: &'static str;
     const PORTS: &'static [PortSpecification];
     fn new(env: &ModuleEnv) -> Self;
+    /// Brings the unit back to the state it was created in. That runs `init` again, unless the unit has a
+    /// method `pub fn reset(&mut self, env: &ModuleEnv)`. A unit whose `init` allocates needs one that
+    /// clears what it has in place, since this is called on the audio thread.
+    fn restart(&mut self, env: &ModuleEnv);
 }
 
 /// A lightweight transform from one stream into another: exactly one input and one output.
@@ -182,6 +186,8 @@ pub trait KahunaConverter: Sized {
     /// The input first, then the output.
     const PORTS: &'static [PortSpecification];
     fn new(env: &ModuleEnv) -> Self;
+    /// See [`KahunaModule::restart`].
+    fn restart(&mut self, env: &ModuleEnv);
 }
 
 /// A frame around part of a patch that runs once per lane, e.g. once per voice. Its inputs come from
@@ -198,4 +204,7 @@ pub trait KahunaRegion: Sized {
     /// The inputs first, then the outputs.
     const PORTS: &'static [PortSpecification];
     fn new(env: &ModuleEnv, lanes: usize) -> Self;
+    /// See [`KahunaModule::restart`]; the method of a region is
+    /// `pub fn reset(&mut self, env: &ModuleEnv, lanes: usize)`.
+    fn restart(&mut self, env: &ModuleEnv, lanes: usize);
 }

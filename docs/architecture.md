@@ -26,9 +26,10 @@ units are Rust code, declared with attribute macros, and patches are JSON.
 - **Unit** — a module, a converter, a region, or a value operator. Used where something applies to all of them
   without distinguishing them.
 - **Patch** — a graph that wires units together, using I/O nodes to connect to the outside world.
-- **Parameter definition** (planned) — one value exposed for host automation: name, type, range. Hand-maintained; the
+- **Parameter definition** (planned) — one value exposed for host automation: name, type, range. Hand-maintained in
+  `patch.json`; the
   compiler can suggest a starting set from a patch's unconnected ports and the parameters a library manifest
-  declares for a unit, but the authored file is the source of truth, not something continuously derived.
+  declares for a unit, but the authored section is the source of truth, not something continuously derived.
 - **Library** (unit library) — a collection of units that is distributed and versioned together, e.g. `kahuna-std`,
   or a designer's private collection. Technically a Rust library crate, kept outside the instrument directory.
 - **Library manifest** — `kahuna-library.json`, the description a library publishes of its units (id, ports), so a
@@ -50,7 +51,6 @@ An instrument lives in a directory:
 ```
 my-synth/                   instrument directory
   instrument.toml           metadata: name, creator, handle, version, kahuna, [libraries] (not supported yet)
-  parameters.json           hand-maintained parameter definitions (planned)
   patch.json                patch graph
   .kahuna/                  generated, regenerated on every compile, not committed
     rust/                   the generated Rust project (Cargo.toml, src/, target/)
@@ -81,9 +81,9 @@ compiler's version stands for the toolchain. `build` and `live` compare it befor
 an instrument for a newer Kahuna is reported as such, even when it uses keys this one doesn't know. Reading the file
 with `kahuna_patch::instrument` compares nothing: a tool can open instruments for every toolchain version.
 
-`patch.json` and `parameters.json` are
-both structured and both touched by tooling (the Studio writes patches; the compiler can seed parameter
-suggestions). The format of `patch.json` is specified in [patch-format.md](patch-format.md); its JSON Schema is
+`patch.json` is
+structured and touched by tooling (the Studio writes patches; the compiler can seed parameter
+suggestions). Its format is specified in [patch-format.md](patch-format.md); its JSON Schema is
 generated from the types of the compiler.
 
 A library is any Rust library crate that provides one or more units and a manifest — a private collection shared
@@ -146,7 +146,7 @@ twice, checks that the second build reuses `.kahuna/rust/target`, and starts the
 
 Planned, in this order:
 
-- A parameters file, validated against the patch and the manifests, and `PatchParameters` / `PARAMETERS` generated
+- A parameters section in `patch.json`, validated against the patch and the manifests, and `PatchParameters` / `PARAMETERS` generated
   from it.
 
 ## Describing what a patch can be made of
@@ -202,8 +202,8 @@ into `instrument/` and `crates/`.
 
 **Parameter definitions are hand-maintained, not derived.** The patch graph alone doesn't know about parameters
 a library manifest declares for a unit independent of any port, so a purely derived list would always be incomplete. The
-compiler can seed a starting file from the patch's unconnected ports and the manifests it collects, but
-`parameters.json` itself is authored and validated, not generated fresh each time.
+compiler can seed a starting set from the patch's unconnected ports and the manifests it collects, but
+the section in `patch.json` is authored and validated, not generated fresh each time.
 
 **Libraries publish a manifest instead of relying on the Cargo dependency alone.** Cargo already solves getting the
 code. What it doesn't solve is letting the compiler know a unit's ports and name before generating code against
@@ -353,8 +353,8 @@ the same id, the catalog gives both a short name with the library and an undersc
 `my-effects_sine`); references in patches always carry the library, so they stay `kahuna-std/sine` and
 `my-effects/sine`.
 
-**The instrument directory is addressed by path, not by crate name.** The compiler always looks for `instrument.toml`,
-`patch.json`, and `parameters.json` at fixed relative locations, so renaming an instrument or a library crate
+**The instrument directory is addressed by path, not by crate name.** The compiler always looks for `instrument.toml`
+and `patch.json` at fixed relative locations, so renaming an instrument or a library crate
 doesn't break anything.
 
 **IO nodes are the one thing that varies between targets.** `{instrument}` never knows whether it's driven by a
@@ -510,11 +510,20 @@ calls `process`. `nice-plug` stays behind it, neither units nor patches see it.
   arrive. The standalone runtime does not split, there an event waits for the next block.
 - **The patch is built when the host activates the plugin**, with its sample rate. Blocks longer than 2048 frames
   are split.
-- **The plugin id is `{creator}.{handle}`**, and the VST3 class id is a hash of it. Saved projects refer to the
+- **The plugin id is `kahuna.{creator}.{handle}`**, and the VST3 class id is a hash of it. Saved projects refer to the
   plugin by these, so renaming an instrument makes it a different plugin for a host.
 - **Ports.** The output is always stereo, a stereo input exists only for a patch with `audio_in`, and notes go in
   and out only for `midi_in` and `midi_out`. A patch with `audio_in` and without `midi_in` is announced as an effect.
+- **A reset of the host ends all notes** and brings every unit back to the state it was created in. The generated
+  `Patch` does this by running `init` of each unit again, or `reset(&mut self, env)` (for a region
+  `reset(&mut self, env, lanes)`) where a unit has that method.
+- **The audio thread does not allocate.** Event buffers have room for 1024 events from the start. A unit must not
+  allocate in `process`, and one whose `init` allocates needs a `reset` that clears what it has in place.
 - There are no automation parameters and no UI yet. Of MIDI only notes arrive, on any channel.
+
+`scripts/validate-plugins.sh` builds the examples as plugins and runs `clap-validator` and `pluginval` on them, a
+second time with `kahuna-plugin/assert_process_allocs`, which ends the process when the audio thread allocates. CI
+runs it on Linux.
 
 ## Crates reference
 

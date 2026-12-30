@@ -22,6 +22,10 @@ impl Poly {
         }
     }
 
+    pub fn reset(&mut self, _module_env: &ModuleEnv, _lanes: usize) {
+        self.assignments.fill(None);
+    }
+
     pub fn process(&mut self, midi_events: &[MidiEvent], out: &mut [Vec<MidiEvent>]) {
         for lane_events in out.iter_mut() {
             lane_events.clear();

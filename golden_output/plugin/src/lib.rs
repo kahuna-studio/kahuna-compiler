@@ -6,7 +6,7 @@ struct PluginInstrument;
 impl Instrument for PluginInstrument {
   const NAME: &'static str = "kahuna-synth";
   const CREATOR: &'static str = "kahuna-studio";
-  const ID: &'static str = "kahuna-studio.kahuna-synth";
+  const ID: &'static str = "kahuna.kahuna-studio.kahuna-synth";
   const VERSION: &'static str = env!("CARGO_PKG_VERSION");
   const MIDI_INPUT: bool = true;
   const MIDI_OUTPUT: bool = false;

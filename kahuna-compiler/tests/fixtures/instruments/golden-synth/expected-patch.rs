@@ -26,8 +26,12 @@ pub struct PatchState {
 impl PatchState {
     pub fn new(poly_0_lanes: usize, max_buffer_size: usize) -> Self {
         Self {
-            midi_in_0__midi_events: Vec::new(),
-            poly_0__out: (0..poly_0_lanes).map(|_| Vec::new()).collect(),
+            midi_in_0__midi_events: Vec::with_capacity(
+                kahuna_core::patch::EVENT_CAPACITY,
+            ),
+            poly_0__out: (0..poly_0_lanes)
+                .map(|_| Vec::with_capacity(kahuna_core::patch::EVENT_CAPACITY))
+                .collect(),
             poly_0__to_freq_0__out: vec![Default::default(); poly_0_lanes],
             poly_0__sine_0__out: LaneBuffer::new(poly_0_lanes, max_buffer_size),
             poly_0__to_gate_0__out: vec![Default::default(); poly_0_lanes],
@@ -51,6 +55,7 @@ pub struct Patch {
     >,
     poly_0__adsr_0: Vec<kahuna_std::modules::adsr_envelope::AdsrEnvelope>,
     audio_out_0: Box<dyn AudioOutputNode>,
+    module_env: ModuleEnv,
     state: PatchState,
 }
 impl Patch {
@@ -89,6 +94,7 @@ impl Patch {
                 .map(|_| kahuna_std::modules::adsr_envelope::AdsrEnvelope::new(&env))
                 .collect(),
             audio_out_0: factory.create_audio_out(),
+            module_env: env,
             state: PatchState::new(poly_0_lanes, max_buffer_size),
         }
     }
@@ -160,5 +166,20 @@ impl KahunaPatch for Patch {
                 &self.state.merge_0__out[..frames],
                 &self.state.merge_0__out[..frames],
             );
+    }
+    fn reset(&mut self) {
+        KahunaRegion::restart(&mut self.poly_0, &self.module_env, self.poly_0_lanes);
+        for unit in &mut self.poly_0__to_freq_0 {
+            KahunaConverter::restart(unit, &self.module_env);
+        }
+        for unit in &mut self.poly_0__sine_0 {
+            KahunaModule::restart(unit, &self.module_env);
+        }
+        for unit in &mut self.poly_0__to_gate_0 {
+            KahunaConverter::restart(unit, &self.module_env);
+        }
+        for unit in &mut self.poly_0__adsr_0 {
+            KahunaModule::restart(unit, &self.module_env);
+        }
     }
 }

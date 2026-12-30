@@ -91,10 +91,11 @@ fn buffer_type(buffer: &BufferRef) -> TokenStream {
 /// Signals and parameters start out as the default of their value type; the type is inferred from the field.
 fn buffer_initializer(buffer: &BufferRef) -> TokenStream {
   match (buffer.kind, &buffer.domain) {
-    (ValueKind::Events, Domain::Mono) => quote!(Vec::new()),
+    (ValueKind::Events, Domain::Mono) => event_buffer(),
     (ValueKind::Events, Domain::Lanes { path }) => {
       let lanes = lane_count(path, &quote!());
-      quote!((0..#lanes).map(|_| Vec::new()).collect())
+      let buffer = event_buffer();
+      quote!((0..#lanes).map(|_| #buffer).collect())
     }
     (ValueKind::Signal, Domain::Mono) => quote!(vec![Default::default(); max_buffer_size]),
     (ValueKind::Signal, Domain::Lanes { path }) => {
@@ -108,6 +109,11 @@ fn buffer_initializer(buffer: &BufferRef) -> TokenStream {
     }
     (ValueKind::Number, _) => unreachable!("Number is a port kind, never the kind of a buffer"),
   }
+}
+
+/// Has its capacity from the start, so the audio thread does not allocate when events arrive.
+fn event_buffer() -> TokenStream {
+  quote!(Vec::with_capacity(kahuna_core::patch::EVENT_CAPACITY))
 }
 
 // ---------------------------------------------------------------------------
@@ -158,6 +164,7 @@ fn emit_patch(patch: &AnalyzedPatch) -> Result<TokenStream> {
         pub struct Patch {
             #(#voice_idents: usize,)*
             #(#instance_idents: #instance_types,)*
+            module_env: ModuleEnv,
             state: PatchState,
         }
 
@@ -178,6 +185,7 @@ fn emit_patch(patch: &AnalyzedPatch) -> Result<TokenStream> {
                 Self {
                     #(#voice_idents,)*
                     #(#instance_idents: #instance_initializers,)*
+                    module_env: env,
                     state: PatchState::new(#(#voice_idents,)* max_buffer_size),
                 }
             }
@@ -269,13 +277,46 @@ fn emit_process(patch: &AnalyzedPatch) -> Result<TokenStream> {
     .map(emit_step)
     .collect::<Result<Vec<_>>>()?;
 
+  let restarts = patch.nodes.iter().filter_map(restart_call);
+
   Ok(quote! {
         impl KahunaPatch for Patch {
             fn process(&mut self, frames: usize) {
                 #(#steps)*
             }
+
+            fn reset(&mut self) {
+                #(#restarts)*
+            }
         }
     })
+}
+
+/// Restarts the instances of a node, if it has any. IO nodes belong to the host, which resets them itself.
+fn restart_call(node: &AnalyzedNode) -> Option<TokenStream> {
+  let ident = instance_ident(node);
+  let in_lanes = node.run_domain != Domain::Mono;
+  let (unit_trait, lanes) = match &node.behavior {
+    Behavior::Region { .. } => {
+      let lanes = lanes_ident(&node.id);
+      (quote!(KahunaRegion), quote!(, self.#lanes))
+    }
+    Behavior::Unit { spec } => match spec.call_style {
+      CallStyle::Module => (quote!(KahunaModule), quote!()),
+      CallStyle::Converter => (quote!(KahunaConverter), quote!()),
+      CallStyle::Region | CallStyle::ValueOperator { .. } => return None,
+    },
+    _ => return None,
+  };
+
+  Some(match in_lanes {
+    false => quote!(#unit_trait::restart(&mut self.#ident, &self.module_env #lanes);),
+    true => quote! {
+      for unit in &mut self.#ident {
+        #unit_trait::restart(unit, &self.module_env #lanes);
+      }
+    },
+  })
 }
 
 fn group_into_steps(nodes: &[AnalyzedNode]) -> Vec<ProcessStep<'_>> {
@@ -1756,7 +1797,7 @@ mod tests {
     let source = generate(NOTES_PATCH).unwrap();
 
     assert!(contains_code(&source, "to_notes_0__out: Vec<lib::ToNotesOutValue>"), "{source}");
-    assert!(contains_code(&source, "to_notes_0__out: Vec::new()"), "{source}");
+    assert!(contains_code(&source, "to_notes_0__out: Vec::with_capacity(kahuna_core::patch::EVENT_CAPACITY)"), "{source}");
     assert!(contains_code(&source, "Inputs::new(&self.state.to_notes_0__out)"), "{source}");
   }
 
