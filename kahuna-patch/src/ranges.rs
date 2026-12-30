@@ -189,11 +189,7 @@ fn merged_range(
 
 /// The single value of an input without a cable: from the patch, else from the unit.
 fn default_range(input: &ResolvedInput) -> Option<ValueRange> {
-  let value = match input.default {
-    Some(Constant::Number(value)) => value,
-    Some(Constant::Bool(_)) => return None,
-    None => input.port.unit_default?,
-  };
+  let Constant::Number(value) = input.default.or(input.port.unit_default)? else { return None };
   let value = shortest(value);
   Some(ValueRange([Some(value), Some(value)]))
 }

@@ -73,10 +73,18 @@ pub struct PortSpec {
   /// Value operator inputs only: what the generated code passes when the port is unconnected.
   /// (Modules resolve their own defaults.)
   pub default: Option<f32>,
-  /// Numeric inputs of modules only: the default the unit resolves itself, to derive the ranges of a patch.
-  pub unit_default: Option<f32>,
+  /// Inputs of modules only: the default the unit resolves itself, to derive the ranges and the parameters
+  /// of a patch.
+  pub unit_default: Option<Constant>,
   /// The values a numeric port is meant for. It does not decide what connects.
   pub range: Option<ValueRange>,
+}
+
+/// A value of an input port that has no connection.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum Constant {
+  Number(f32),
+  Bool(bool),
 }
 
 /// `[low, high]`, both inclusive, `None` for an open side.

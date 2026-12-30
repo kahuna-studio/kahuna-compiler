@@ -201,6 +201,58 @@
         }
       ]
     },
+    "Parameter": {
+      "description": "A port whose value a host can automate. The port is one that can have a value in `defaults`, and\nthat value, else the default of the unit, is where the parameter starts.",
+      "properties": {
+        "id": {
+          "description": "What saved host projects refer to the parameter by: it stays when the patch is edited.",
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "type": "string"
+        },
+        "name": {
+          "description": "What the host shows.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "port": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_-]*\\.[A-Za-z_][A-Za-z0-9_]*$",
+          "type": "string"
+        },
+        "range": {
+          "description": "The smallest and the largest value of a number; the range of the port if left out.",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "skew": {
+          "description": "How the knob of a number is divided: at `position`, from 0 to 1, the value is\n`low + (high - low) * position^(1 / skew)`. Below 1 gives the low end more of the knob.",
+          "exclusiveMinimum": 0,
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "unit": {
+          "description": "What the values of a number are measured in, shown behind them, e.g. `Hz`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "port"
+      ],
+      "type": "object"
+    },
     "PortRef": {
       "description": "A reference to a node's port, optionally indexed — e.g. `mult_0.in[0]` or `merge_0.out`.",
       "examples": [
@@ -212,7 +264,7 @@
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "description": "A Kahuna patch: the nodes, the edges between their ports and the values of unconnected ports.\n\nMinimal and forgiving: unknown fields are ignored so the graph can evolve.",
+  "description": "A Kahuna patch: the nodes, the edges between their ports, the values of unconnected ports and the\nvalues a host can automate.\n\nMinimal and forgiving: unknown fields are ignored so the graph can evolve.",
   "properties": {
     "defaults": {
       "additionalProperties": {
@@ -236,6 +288,13 @@
       "description": "The nodes outside of all regions. A region lists the nodes inside of it.",
       "items": {
         "$ref": "#/$defs/Node"
+      },
+      "type": "array"
+    },
+    "parameters": {
+      "description": "The values a host can automate, in the order it lists them.",
+      "items": {
+        "$ref": "#/$defs/Parameter"
       },
       "type": "array"
     }

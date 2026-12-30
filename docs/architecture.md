@@ -26,10 +26,10 @@ units are Rust code, declared with attribute macros, and patches are JSON.
 - **Unit** — a module, a converter, a region, or a value operator. Used where something applies to all of them
   without distinguishing them.
 - **Patch** — a graph that wires units together, using I/O nodes to connect to the outside world.
-- **Parameter definition** (planned) — one value exposed for host automation: name, type, range. Hand-maintained in
-  `patch.json`; the
-  compiler can suggest a starting set from a patch's unconnected ports and the parameters a library manifest
-  declares for a unit, but the authored section is the source of truth, not something continuously derived.
+- **Parameter definition** — one value exposed for host automation: id, name, port, range. Hand-maintained in
+  [`patch.json`](patch-format.md#parameters); built instruments do not have them yet. The compiler can suggest a
+  starting set from a patch's unconnected ports and the parameters a library manifest declares for a unit, but the
+  authored section is the source of truth, not something continuously derived.
 - **Library** (unit library) — a collection of units that is distributed and versioned together, e.g. `kahuna-std`,
   or a designer's private collection. Technically a Rust library crate, kept outside the instrument directory.
 - **Library manifest** — `kahuna-library.json`, the description a library publishes of its units (id, ports), so a
@@ -38,7 +38,7 @@ units are Rust code, declared with attribute macros, and patches are JSON.
 
 Cardinalities:
 
-- An instrument has exactly one patch (and, once parameters are supported, exactly one parameters file).
+- An instrument has exactly one patch, which holds its parameter definitions.
 - A patch wires together units (zero units would be possible but quite useless).
 - Every unit belongs to exactly one library and has exactly one entry in that library's manifest.
 - A library has exactly one manifest and one or more units.
@@ -146,8 +146,7 @@ twice, checks that the second build reuses `.kahuna/rust/target`, and starts the
 
 Planned, in this order:
 
-- A parameters section in `patch.json`, validated against the patch and the manifests, and `PatchParameters` / `PARAMETERS` generated
-  from it.
+- `PatchParameters` / `PARAMETERS` generated from the `parameters` section of `patch.json`.
 
 ## Describing what a patch can be made of
 
@@ -364,7 +363,8 @@ DAW's buffer callback or by `cpal` directly — that's decided entirely in `{ins
 
 `kahuna-patch` holds what does not depend on how a patch is run: the types of `instrument.toml` and `patch.json`, the interface of the unit
 catalog, and `analyze`, which validates a patch against a catalog and returns its nodes in the order they run, each
-with its unit, its lanes and resolved inputs, or all errors of the patch as `Diagnostics`
+with its unit, its lanes and resolved inputs, and the parameters with their ranges and start values, or all errors
+of the patch as `Diagnostics`
 ([codes](patch-format.md#diagnostics)). Parsing a `PatchGraph` reports its errors the same way. Two backends read this result, the code generator of the compiler and
 the engine (`kahuna-engine`), so both agree on which patches are valid and what they mean. The catalog is built from
 the library manifests in the compiler; `pipeline::load_instrument` returns it with the patch of an instrument.

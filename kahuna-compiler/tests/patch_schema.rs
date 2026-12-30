@@ -53,6 +53,12 @@ fn invalid_patches_do_not_fit_the_schema() {
     let region = |lanes: Value, nodes: Value| json!({ "id": "poly_0", "kind": "region", "region": "kahuna-std/poly", "lanes": lanes, "nodes": nodes });
     let edge = |from: &str, to: &str| json!({ "from": from, "to": to });
 
+    let parameter = |extra: Value| {
+        let mut parameter = json!({ "id": "release", "name": "Release", "port": "adsr_0.release" });
+        parameter.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        parameter
+    };
+
     let invalid = [
         ("no nodes", json!({ "edges": [] })),
         ("a node without id", json!({ "nodes": [{ "kind": "module", "unit": "kahuna-std/sine" }] })),
@@ -73,6 +79,12 @@ fn invalid_patches_do_not_fit_the_schema() {
         ("a default for something that is not a port", json!({ "nodes": [], "defaults": { "adsr_0": 1.0 } })),
         ("a default of a port with an index", json!({ "nodes": [], "defaults": { "mult_0.in[0]": 1.0 } })),
         ("a default that is a string", json!({ "nodes": [], "defaults": { "adsr_0.release": "long" } })),
+        ("a parameter without id", json!({ "nodes": [], "parameters": [{ "name": "Release", "port": "adsr_0.release" }] })),
+        ("a parameter id with a space", json!({ "nodes": [], "parameters": [parameter(json!({ "id": "amp release" }))] })),
+        ("a parameter without a name", json!({ "nodes": [], "parameters": [parameter(json!({ "name": "" }))] })),
+        ("a parameter for something that is not a port", json!({ "nodes": [], "parameters": [parameter(json!({ "port": "adsr_0" }))] })),
+        ("a parameter range with one end", json!({ "nodes": [], "parameters": [parameter(json!({ "range": [0] }))] })),
+        ("a parameter skew of zero", json!({ "nodes": [], "parameters": [parameter(json!({ "skew": 0 }))] })),
     ];
 
     let validator = validator();

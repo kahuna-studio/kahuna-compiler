@@ -24,7 +24,7 @@ use crate::compilation_steps::library_manifest_generator::library_manifest::{
   LibraryManifest, PortDirection, PortEntry, StreamType, UnitEntry, UnitKind, FORMAT_VERSION, LIBRARY_MANIFEST_FILE,
 };
 use kahuna_patch::catalog::{
-  Arity, CallStyle, PortSpec, StaticCatalog, UnitSpec, ValueKind, ValueRange, ValueType,
+  Arity, CallStyle, Constant, PortSpec, StaticCatalog, UnitSpec, ValueKind, ValueRange, ValueType,
 };
 
 /// The standard library: a sibling of this crate in the toolchain repository, and a dependency of
@@ -355,9 +355,14 @@ fn struct_unit_port_spec(port: &PortEntry, unit_rust_path: &str, extern_name: &s
     arity,
     min_connections: 0,
     default: None,
-    unit_default: numeric_default(port),
+    unit_default: literal_default(port),
     range: port.range.map(ValueRange),
   })
+}
+
+fn literal_default(port: &PortEntry) -> Option<Constant> {
+  let flag = port.default.as_ref().and_then(|default| default.as_bool()).map(Constant::Bool);
+  flag.or_else(|| numeric_default(port).map(Constant::Number))
 }
 
 fn numeric_default(port: &PortEntry) -> Option<f32> {

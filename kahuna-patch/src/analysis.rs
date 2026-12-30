@@ -1,9 +1,11 @@
 use std::collections::{HashMap, HashSet};
 use crate::catalog::{Arity, CallStyle, PortSpec, UnitCatalog, UnitSpec, ValueKind, ValueRange, ValueType};
 use crate::diagnostics::{EdgeLocation, Diagnostic, DiagnosticCode, Diagnostics, Severity};
+use crate::parameters::{analyze_parameters, AnalyzedParameter};
 use crate::patch_graph::{DefaultValue, Edge, InterfaceKind, Node, PatchGraph, PlacedNode, PortRef};
 use crate::ranges::{derive_ranges, range_warnings, PortRanges};
 
+pub use crate::catalog::Constant;
 pub use crate::patch_graph::MergeMode;
 
 /// Where a buffer or a node lives: once for the whole patch, or once per lane of the regions it is in.
@@ -72,13 +74,6 @@ pub struct Connection {
   pub source: BufferRef,
 }
 
-/// A value the generated code passes for an input port that has no connection.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Constant {
-  Number(f32),
-  Bool(bool),
-}
-
 /// An edge with `low` and `high`: its source, mapped from its range onto `low` to `high`, is added to the
 /// value of the port.
 #[derive(Debug, Clone)]
@@ -139,6 +134,8 @@ pub struct AnalyzedPatch {
   pub warnings: Vec<Diagnostic>,
   /// The values that can arrive at the ports.
   pub ranges: PortRanges,
+  /// What a host can automate, in the order of the patch.
+  pub parameters: Vec<AnalyzedParameter>,
 }
 
 impl AnalyzedPatch {
@@ -186,6 +183,9 @@ pub fn analyze(graph: &PatchGraph, catalog: &dyn UnitCatalog) -> Result<Analyzed
     }
   }
 
+  let (parameters, parameter_diagnostics) = analyze_parameters(graph, &analysis.nodes);
+  analysis.diagnostics.extend(parameter_diagnostics);
+
   if analysis.diagnostics.iter().all(|diagnostic| diagnostic.severity == Severity::Warning) {
     let ranges = derive_ranges(&analysis.nodes);
     let unmapped = map_modulation_sources(&mut analysis.nodes, &ranges);
@@ -193,7 +193,7 @@ pub fn analyze(graph: &PatchGraph, catalog: &dyn UnitCatalog) -> Result<Analyzed
       return Err(Diagnostics([analysis.diagnostics, unmapped].concat()));
     }
     let warnings = [analysis.diagnostics, range_warnings(&analysis.nodes, &ranges)].concat();
-    Ok(AnalyzedPatch { nodes: analysis.nodes, warnings, ranges })
+    Ok(AnalyzedPatch { nodes: analysis.nodes, warnings, ranges, parameters })
   } else {
     Err(Diagnostics(analysis.diagnostics))
   }
@@ -638,7 +638,7 @@ fn map_modulation_sources(nodes: &mut [AnalyzedNode], ranges: &PortRanges) -> Ve
 }
 
 /// Only modules and value operators take defaults: the inputs of the other nodes are events or lanes.
-fn accepts_defaults(behavior: &Behavior) -> bool {
+pub(crate) fn accepts_defaults(behavior: &Behavior) -> bool {
   matches!(behavior, Behavior::Unit { spec } if matches!(spec.call_style, CallStyle::Module | CallStyle::ValueOperator { .. }))
 }
 

@@ -1,8 +1,8 @@
 # The format of `patch.json`
 
-`patch.json` is the patch of an instrument: the units it uses, the cables between them and the values of the ports
-that have no cable. The IDE writes it, the compiler reads it. This page is the specification; the semantics of
-regions, merges and the value types are explained in [architecture.md](architecture.md).
+`patch.json` is the patch of an instrument: the units it uses, the cables between them, the values of the ports
+that have no cable and the values a host can automate. The IDE writes it, the compiler reads it. This page is the
+specification; the semantics of regions, merges and the value types are explained in [architecture.md](architecture.md).
 
 `patch.json` has no format version of its own: it is in the format of the Kahuna toolchain that the `kahuna` entry of
 the `instrument.toml` next to it names, and it is only read together with that file.
@@ -28,15 +28,17 @@ data (such as node positions) in the file.
 {
   "nodes": [ .. ],
   "edges": [ { "from": "freq_0.out", "to": "sine_0.frequency" } ],
-  "defaults": { "adsr_0.release": 1.5 }
+  "defaults": { "adsr_0.release": 1.5 },
+  "parameters": [ { "id": "release", "name": "Release", "port": "adsr_0.release", "range": [0, 5] } ]
 }
 ```
 
-| Field      | Required | Meaning                                                                                       |
-|------------|----------|-----------------------------------------------------------------------------------------------|
-| `nodes`    | yes      | The nodes outside of all regions. A region lists the nodes inside of it.                      |
-| `edges`    | no       | The cables, one flat list for the whole patch. Nodes inside of regions are named by their id. |
-| `defaults` | no       | The values of input ports without a connection, by port.                                      |
+| Field        | Required | Meaning                                                                                       |
+|--------------|----------|-----------------------------------------------------------------------------------------------|
+| `nodes`      | yes      | The nodes outside of all regions. A region lists the nodes inside of it.                      |
+| `edges`      | no       | The cables, one flat list for the whole patch. Nodes inside of regions are named by their id. |
+| `defaults`   | no       | The values of input ports without a connection, by port.                                      |
+| `parameters` | no       | The ports a host can automate, in the order it lists them.                                    |
 
 ### Nodes
 
@@ -102,9 +104,33 @@ and the inputs of value operators have defaults. A number outside the [range](#r
 its port is a [warning](#diagnostics), also while a connection wins over it: the patch compiles and plays with the value
 as written.
 
+### Parameters
+
+Each entry of `parameters` exposes the value of one port to the host of a plugin. Built instruments do not have them
+yet: the compiler only checks the section.
+
+| Field   | Required | Meaning                                                                                            |
+|---------|----------|----------------------------------------------------------------------------------------------------|
+| `id`    | yes      | What saved host projects refer to the parameter by, like `filter_cutoff`: `^[a-z][a-z0-9_]*$`.     |
+| `name`  | yes      | What the host shows.                                                                               |
+| `port`  | yes      | The port, `node.port`: one that can have a value in [`defaults`](#defaults). One parameter each.   |
+| `range` | no       | `[low, high]` of a number. Required if the [range](#ranges) of the port does not have both ends.   |
+| `unit`  | no       | What a number is measured in, e.g. `Hz`.                                                           |
+| `skew`  | no       | Above 0, by default 1. At `position` (0 to 1) of the knob the value is `low + (high - low) * position^(1 / skew)`; below 1 gives the low end more of the knob. |
+
+A parameter is a number on an `f32` port and a switch on a `bool` port; a switch has no `range`, `unit` or `skew`. It
+starts at the value of the port in `defaults`, else at the default of the unit, so a port without either needs one in
+`defaults`. A number has to start within its range.
+
+Renaming a node, or anything else about the patch, does not change an `id`: a host project that was saved with the
+instrument finds its values by it.
+
+A parameter of a port that a cable feeds has no effect, and a `range` may go beyond that of the port. Both are
+[warnings](#diagnostics).
+
 ### Ranges
 
-A patch has no ranges of its own; they come from the units. A port has the range its unit declares with
+A patch has no ranges of its own for its ports; they come from the units. A port has the range its unit declares with
 `#[input(range = ..)]` or `#[output(range = ..)]`, else the range its value type stands for:
 
 | Type in the unit's source              | Range        |
@@ -176,11 +202,14 @@ which e.g. a pitch ratio times a frequency never gets near. A modulated input ca
 | An interface is not inside a region. `lanes` is at least 1. A merge is inside a region and is fed by the lanes of that region.                                                                                                                            | `cannot be inside region`, `at least one lane`, `is outside of any region`, `needs input from the region` |
 | A node reads what is outside of all regions and the lanes of the regions it is in. What other lanes have produced reaches it only through a merge.                                                                                                        | `reads the lanes of region`, `route it through a merge`                                                   |
 | Events only merge with the mode `sum`.                                                                                                                                                                                                                    | `cannot be averaged`                                                                                      |
+| A parameter has a valid `id` and a `name`; ids, and the hashes a host knows them by, are unique.                                                                                                                                                          | `duplicate parameter id`, `is not valid`, `needs a name`, `the same hash`                                 |
+| A parameter exposes a port that can have a default, and no port has two.                                                                                                                                                                                  | `cannot expose`, `both expose`, `does not exist`, `has no input port`                                     |
+| A parameter has a value to start from. A number has a `range` from a smaller to a larger number, a `skew` above 0 and starts within the range; a switch has neither, nor a `unit`.                                                                        | `has no default`, `needs a`, `outside its range`, `is a switch`                                           |
 
 ## Diagnostics
 
-A patch is checked in two steps, and each reports all errors it finds: first every node, edge and default that
-cannot be read, then, if all can be read, the rules above. What only follows from another error is not reported: if a
+A patch is checked in two steps, and each reports all errors it finds: first every node, edge, default and parameter
+that cannot be read, then, if all can be read, the rules above. What only follows from another error is not reported: if a
 unit is unknown, for instance, the nodes that read from it are not told that their input is missing.
 
 [`kahuna-compiler analyze`](analyze.md) prints them as JSON. Each diagnostic has a `severity`, a `code`, a `message`, and where it applies the
@@ -193,6 +222,7 @@ points at something questionable: `build` and `live` print it to stderr and go o
 |--------------------------------------------------------------------------|-----------------------------------------------|
 | `invalid_json`, `invalid_patch`                                          | The file as a whole                           |
 | `invalid_node`, `invalid_edge`, `invalid_default`                        | One entry that cannot be read or used         |
+| `invalid_parameter`, `duplicate_parameter_id`                            | Parameters                                    |
 | `duplicate_node_id`, `invalid_node_id`                                   | Node ids                                      |
 | `unknown_node`, `unknown_port`, `unknown_unit`, `wrong_unit_kind`        | References                                    |
 | `invalid_lanes`, `invalid_placement`, `unreadable_lanes`, `averaged_events` | Regions and merges                         |
@@ -200,6 +230,8 @@ points at something questionable: `build` and `live` print it to stderr and go o
 | `type_mismatch`, `missing_connection`, `too_many_connections`, `invalid_index`, `invalid_modulation` | Connections     |
 | `default_out_of_range` (warning)                                         | A value in `defaults` outside its range       |
 | `range_exceeded` (warning)                                               | A cable beyond an input’s range               |
+| `parameter_without_effect` (warning)                                     | A parameter of a port a cable feeds           |
+| `parameter_out_of_range` (warning)                                       | A parameter beyond the range of its port      |
 
 ## Changing the format
 

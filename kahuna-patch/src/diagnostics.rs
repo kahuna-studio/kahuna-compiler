@@ -49,6 +49,8 @@ pub enum DiagnosticCode {
     InvalidNode,
     InvalidEdge,
     InvalidDefault,
+    InvalidParameter,
+    DuplicateParameterId,
     DuplicateNodeId,
     InvalidNodeId,
     UnknownNode,
@@ -67,6 +69,8 @@ pub enum DiagnosticCode {
     AveragedEvents,
     DefaultOutOfRange,
     RangeExceeded,
+    ParameterWithoutEffect,
+    ParameterOutOfRange,
 }
 
 impl Diagnostic {

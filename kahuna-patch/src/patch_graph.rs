@@ -12,7 +12,8 @@ pub fn patch_schema() -> serde_json::Value {
     serde_json::to_value(schemars::schema_for!(PatchGraph)).expect("a schema is JSON")
 }
 
-/// A Kahuna patch: the nodes, the edges between their ports and the values of unconnected ports.
+/// A Kahuna patch: the nodes, the edges between their ports, the values of unconnected ports and the
+/// values a host can automate.
 ///
 /// Minimal and forgiving: unknown fields are ignored so the graph can evolve.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, Default, PartialEq, Eq)]
@@ -30,10 +31,16 @@ pub struct PatchGraph {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[schemars(extend("propertyNames" = { "pattern": PORT_KEY_PATTERN }))]
     pub defaults: BTreeMap<String, DefaultValue>,
+    /// The values a host can automate, in the order it lists them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parameters: Vec<Parameter>,
 }
 
 /// A node id, a dot and a port name, like `adsr_0.release`.
 const PORT_KEY_PATTERN: &str = r"^[A-Za-z_][A-Za-z0-9_-]*\.[A-Za-z_][A-Za-z0-9_]*$";
+
+/// A lowercase letter, then lowercase letters, digits and `_`.
+const PARAMETER_ID_PATTERN: &str = r"^[a-z][a-z0-9_]*$";
 
 /// A node id, a dot, a port name and optionally the index of a connection, like `mult_0.in[1]`.
 const PORT_REF_PATTERN: &str = r"^[A-Za-z_][A-Za-z0-9_-]*\.[A-Za-z_][A-Za-z0-9_]*(\[[0-9]+\])?$";
@@ -44,6 +51,31 @@ const PORT_REF_PATTERN: &str = r"^[A-Za-z_][A-Za-z0-9_-]*\.[A-Za-z_][A-Za-z0-9_]
 pub enum DefaultValue {
     Bool(bool),
     Number(serde_json::Number),
+}
+
+/// A port whose value a host can automate. The port is one that can have a value in `defaults`, and
+/// that value, else the default of the unit, is where the parameter starts.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct Parameter {
+    /// What saved host projects refer to the parameter by: it stays when the patch is edited.
+    #[schemars(extend("pattern" = PARAMETER_ID_PATTERN))]
+    pub id: String,
+    /// What the host shows.
+    #[schemars(length(min = 1))]
+    pub name: String,
+    #[schemars(extend("pattern" = PORT_KEY_PATTERN))]
+    pub port: String,
+    /// The smallest and the largest value of a number; the range of the port if left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range: Option<[serde_json::Number; 2]>,
+    /// What the values of a number are measured in, shown behind them, e.g. `Hz`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
+    /// How the knob of a number is divided: at `position`, from 0 to 1, the value is
+    /// `low + (high - low) * position^(1 / skew)`. Below 1 gives the low end more of the knob.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("exclusiveMinimum" = 0))]
+    pub skew: Option<serde_json::Number>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -238,7 +270,7 @@ impl From<PortRef> for String {
     }
 }
 
-/// Reports every node, edge and default that cannot be read, not only the first.
+/// Reports every node, edge, default and parameter that cannot be read, not only the first.
 impl FromStr for PatchGraph {
     type Err = Diagnostics;
 
@@ -251,6 +283,8 @@ impl FromStr for PatchGraph {
             edges: Vec<serde_json::Value>,
             #[serde(default)]
             defaults: BTreeMap<String, serde_json::Value>,
+            #[serde(default)]
+            parameters: Vec<serde_json::Value>,
         }
 
         let raw: RawPatchGraph = serde_json::from_str(s).map_err(|error| {
@@ -271,9 +305,15 @@ impl FromStr for PatchGraph {
             .into_iter()
             .filter_map(|(key, value)| parse_default(key, value).map_err(|error| errors.push(error)).ok())
             .collect();
+        let parameters = raw
+            .parameters
+            .into_iter()
+            .enumerate()
+            .filter_map(|(position, value)| parse_parameter(position, value).map_err(|error| errors.push(error)).ok())
+            .collect();
 
         if errors.is_empty() {
-            Ok(PatchGraph { nodes, edges, defaults })
+            Ok(PatchGraph { nodes, edges, defaults, parameters })
         } else {
             Err(Diagnostics(errors))
         }
@@ -354,6 +394,15 @@ fn parse_default(key: String, value: serde_json::Value) -> Result<(String, Defau
             })
         }
     }
+}
+
+fn parse_parameter(position: usize, value: serde_json::Value) -> Result<Parameter, Diagnostic> {
+    let described = match value.get("id").and_then(|id| id.as_str()) {
+        Some(id) => format!("parameter '{id}'"),
+        None => format!("parameter at position {position} has no id"),
+    };
+    serde_json::from_value(value)
+        .map_err(|error| parse_error(DiagnosticCode::InvalidParameter, format!("{described}: {error}")))
 }
 
 /// The nodes of a region are parsed the same way as those of the graph, so a node at any depth is named in the error.
