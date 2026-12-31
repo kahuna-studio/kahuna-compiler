@@ -110,8 +110,8 @@ as written.
 
 Each entry of `parameters` makes the value of one port settable while the instrument plays. A parameter takes the place
 of the port's value in `defaults`: it is the value the port has without modulation, and modulations are added to it.
-Built instruments and [`live`](live.md) read it at the start of every block. Plugins don't show parameters to their
-host yet.
+Built instruments and [`live`](live.md) read it at the start of every block. Plugins offer the parameters to their host
+for automation, and the host saves their values with its project.
 
 | Field   | Required | Meaning                                                                                            |
 |---------|----------|----------------------------------------------------------------------------------------------------|

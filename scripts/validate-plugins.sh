@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the examples as CLAP and VST3 plugins and runs clap-validator and pluginval on them, first as they
+# Builds the examples and the `engine-features` fixture, which has parameters, as CLAP and VST3 plugins and runs clap-validator and pluginval on them, first as they
 # are released and then with a check that ends the process when the audio thread allocates. Linux only.
 #
 # Needs `clap-validator` and `pluginval` on the PATH, or their paths in CLAP_VALIDATOR and PLUGINVAL.
@@ -14,6 +14,7 @@ trap 'rm -rf "$work"' EXIT
 main() {
   cargo build --release --manifest-path "$repository/Cargo.toml" -p kahuna-compiler
   cp -r "$repository/examples/." "$work"
+  cp -r "$repository/kahuna-compiler/tests/fixtures/instruments/engine-features" "$work"
   for instrument in "$work"/*/; do
     build_plugins "$instrument"
     validate "$instrument"

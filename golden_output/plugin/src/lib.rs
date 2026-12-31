@@ -1,4 +1,4 @@
-use kahuna_plugin::{Instrument, IoNodeFactory, export_plugin};
+use kahuna_plugin::{Instrument, IoNodeFactory, ParameterDescriptor, PatchParameters, export_plugin};
 use kahuna_synth::patch::Patch;
 
 struct PluginInstrument;
@@ -11,11 +11,12 @@ impl Instrument for PluginInstrument {
   const MIDI_INPUT: bool = true;
   const MIDI_OUTPUT: bool = false;
   const AUDIO_INPUT: bool = false;
+  const PARAMETERS: &'static [ParameterDescriptor] = kahuna_synth::patch::PARAMETERS;
 
   type Patch = Patch;
 
-  fn build_patch(sample_rate: u32, max_buffer_size: usize, factory: &dyn IoNodeFactory) -> Patch {
-    Patch::new(sample_rate, max_buffer_size, factory).0
+  fn build_patch(sample_rate: u32, max_buffer_size: usize, factory: &dyn IoNodeFactory) -> (Patch, PatchParameters) {
+    Patch::new(sample_rate, max_buffer_size, factory)
   }
 }
 

@@ -3,10 +3,12 @@
 use crate::host_io::HostIo;
 use kahuna_core::io_nodes::IoNodeFactory;
 use kahuna_core::midi::MidiEvent;
+use kahuna_core::parameters::PatchParameters;
 use kahuna_core::patch::KahunaPatch;
 
 pub(crate) struct Player<P: KahunaPatch> {
   patch: P,
+  parameters: PatchParameters,
   io: HostIo,
   max_buffer_size: usize,
 }
@@ -26,10 +28,10 @@ pub(crate) enum PlayerEvent {
 }
 
 impl<P: KahunaPatch> Player<P> {
-  pub fn new(max_buffer_size: usize, build_patch: impl FnOnce(&dyn IoNodeFactory) -> P) -> Self {
+  pub fn new(max_buffer_size: usize, build_patch: impl FnOnce(&dyn IoNodeFactory) -> (P, PatchParameters)) -> Self {
     let io = HostIo::new(max_buffer_size);
-    let patch = build_patch(&io);
-    Self { patch, io, max_buffer_size }
+    let (patch, parameters) = build_patch(&io);
+    Self { patch, parameters, io, max_buffer_size }
   }
 
   /// Forgets everything that has happened so far.
@@ -43,12 +45,14 @@ impl<P: KahunaPatch> Player<P> {
   /// makes notes start on their frame.
   ///
   /// `next_event` returns the events in the order of their frames, `send` gets those of the patch.
-  /// Both work on the same `host`.
+  /// Both work on the same `host`. `set_parameters` brings the parameters of the patch up to date; it is
+  /// called before every chunk.
   pub fn render<H>(
     &mut self,
     left: &mut [f32],
     right: &mut [f32],
     host: &mut H,
+    mut set_parameters: impl FnMut(&PatchParameters),
     mut next_event: impl FnMut(&mut H) -> Option<TimedEvent>,
     mut send: impl FnMut(&mut H, usize, MidiEvent),
   ) {
@@ -62,6 +66,7 @@ impl<P: KahunaPatch> Player<P> {
       }
       let next_event_frame = pending.as_ref().map_or(frames, |timed| timed.frame);
       let end = next_event_frame.min(frames).min(start + self.max_buffer_size);
+      set_parameters(&self.parameters);
       self.render_chunk(&mut left[start..end], &mut right[start..end]);
       self.io.drain_sent(|event| send(host, start, event));
       start = end;
@@ -84,6 +89,7 @@ impl<P: KahunaPatch> Player<P> {
 mod tests {
   use super::*;
   use kahuna_core::io_nodes::{AudioInputNode, AudioOutputNode, MidiInputNode, MidiOutputNode};
+  use kahuna_core::parameters::{ParameterKind, ParameterValue};
 
   /// Passes its input on with half the volume, repeats its notes and records every call.
   struct RecordingPatch {
@@ -113,13 +119,17 @@ mod tests {
   }
 
   fn player(max_buffer_size: usize) -> Player<RecordingPatch> {
-    Player::new(max_buffer_size, |factory| RecordingPatch {
-      midi_in: factory.create_midi_in(),
-      midi_out: factory.create_midi_out(),
-      audio_in: factory.create_audio_in(),
-      audio_out: factory.create_audio_out(),
-      calls: Vec::new(),
-      resets: 0,
+    Player::new(max_buffer_size, |factory| {
+      let parameters = PatchParameters::new([ParameterKind::Toggle { default: false }]);
+      let patch = RecordingPatch {
+        midi_in: factory.create_midi_in(),
+        midi_out: factory.create_midi_out(),
+        audio_in: factory.create_audio_in(),
+        audio_out: factory.create_audio_out(),
+        calls: Vec::new(),
+        resets: 0,
+      };
+      (patch, parameters)
     })
   }
 
@@ -131,7 +141,14 @@ mod tests {
   fn render(player: &mut Player<RecordingPatch>, frames: usize, events: Vec<TimedEvent>) -> Vec<usize> {
     let (mut left, mut right) = (vec![1.0; frames], vec![1.0; frames]);
     let mut host = (events.into_iter(), Vec::new());
-    player.render(&mut left, &mut right, &mut host, |host| host.0.next(), |host, frame, _| host.1.push(frame));
+    player.render(
+      &mut left,
+      &mut right,
+      &mut host,
+      |_| {},
+      |host| host.0.next(),
+      |host, frame, _| host.1.push(frame),
+    );
     assert!(left.iter().chain(&right).all(|sample| *sample == 0.5));
     host.1
   }
@@ -153,6 +170,28 @@ mod tests {
     render(&mut player, 150, Vec::new());
 
     assert_eq!(player.patch.calls, [(64, 0), (64, 0), (22, 0)]);
+  }
+
+  #[test]
+  fn the_parameters_are_set_before_every_chunk() {
+    let mut player = player(64);
+    let (mut left, mut right) = (vec![1.0; 100], vec![1.0; 100]);
+    let mut chunks = 0;
+
+    player.render(
+      &mut left,
+      &mut right,
+      &mut (),
+      |parameters| {
+        chunks += 1;
+        parameters.set(0, ParameterValue::Toggle(true));
+      },
+      |_| None,
+      |_, _, _| {},
+    );
+
+    assert_eq!(chunks, 2);
+    assert!(player.parameters.toggle(0));
   }
 
   #[test]

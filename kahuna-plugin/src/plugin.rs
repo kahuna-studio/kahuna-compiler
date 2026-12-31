@@ -2,6 +2,7 @@
 //! host and the [`Player`].
 
 use crate::Instrument;
+use crate::parameters::PluginParameters;
 use crate::player::{Player, PlayerEvent, TimedEvent};
 use kahuna_core::midi::MidiEvent;
 use nice_plug::midi::{Channel, Key, VoiceID};
@@ -14,19 +15,15 @@ use std::sync::Arc;
 const MAX_BUFFER_SIZE: usize = 2048;
 
 pub struct KahunaPlugin<I: Instrument> {
-  params: Arc<NoParams>,
+  params: Arc<PluginParameters>,
   /// Built when the host activates the plugin, which is when the sample rate is known.
   player: Option<Player<I::Patch>>,
   instrument: PhantomData<I>,
 }
 
-/// Automation parameters are not supported yet.
-#[derive(Params, Default)]
-struct NoParams {}
-
 impl<I: Instrument> Default for KahunaPlugin<I> {
   fn default() -> Self {
-    Self { params: Arc::default(), player: None, instrument: PhantomData }
+    Self { params: Arc::new(PluginParameters::new(I::PARAMETERS)), player: None, instrument: PhantomData }
   }
 }
 
@@ -83,10 +80,12 @@ impl<I: Instrument> Plugin for KahunaPlugin<I> {
     let (Some(player), [left, right]) = (self.player.as_mut(), buffer.as_slice()) else {
       return ProcessStatus::Normal;
     };
+    let params = &self.params;
     player.render(
       left,
       right,
       context,
+      |patch_parameters| params.write_to(patch_parameters),
       |context| std::iter::from_fn(|| context.next_event()).find_map(player_event),
       // A host without room for the event loses it, there is nothing to do about that here.
       |context, frame, event| _ = context.try_send_event(host_event(frame, event)),

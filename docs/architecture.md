@@ -504,7 +504,7 @@ Known limitation: the audio callback and the patch's I/O nodes share the output 
 ## Plugins
 
 A plugin is a `cdylib` crate `{instrument}-plugin` next to the patch crate. It implements
-`kahuna_plugin::Instrument` for the patch (name, creator, id, version, which interfaces the patch has) and calls
+`kahuna_plugin::Instrument` for the patch (name, creator, id, version, which interfaces and parameters it has) and calls
 `export_plugin!`, which makes the library both a CLAP and a VST3 plugin. The compiler generates this crate (see
 [Compiling an instrument](#compiling-an-instrument)); `golden_output/plugin` is the hand-written version it is
 compared to.
@@ -526,9 +526,12 @@ calls `process`. `nice-plug` stays behind it, neither units nor patches see it.
   `reset(&mut self, env, lanes)`) where a unit has that method.
 - **The audio thread does not allocate.** Event buffers have room for 1024 events from the start. A unit must not
   allocate in `process`, and one whose `init` allocates needs a `reset` that clears what it has in place.
-- Parameters are not exposed to the host yet, and there is no UI. Of MIDI only notes arrive, on any channel.
+- **Parameters** are the [parameters of the patch](#parameters-at-run-time), under their ids and in their order. The
+  host saves and restores their values. An automation change applies to a whole block of the host, not from its frame
+  on.
+- There is no UI, hosts show their generic one. Of MIDI only notes arrive, on any channel.
 
-`scripts/validate-plugins.sh` builds the examples as plugins and runs `clap-validator` and `pluginval` on them, a
+`scripts/validate-plugins.sh` builds the examples and a test instrument with parameters as plugins and runs `clap-validator` and `pluginval` on them, a
 second time with `kahuna-plugin/assert_process_allocs`, which ends the process when the audio thread allocates. CI
 runs it on Linux.
 

@@ -302,7 +302,7 @@ fn plugin_source(metadata: &InstrumentMetadata, interfaces: PluginInterfaces) ->
   format!(
     "// {GENERATED_NOTICE}\n\
      \n\
-     use kahuna_plugin::{{Instrument, IoNodeFactory, export_plugin}};\n\
+     use kahuna_plugin::{{Instrument, IoNodeFactory, ParameterDescriptor, PatchParameters, export_plugin}};\n\
      use {library}::patch::Patch;\n\
      \n\
      struct PluginInstrument;\n\
@@ -315,11 +315,12 @@ fn plugin_source(metadata: &InstrumentMetadata, interfaces: PluginInterfaces) ->
      \x20 const MIDI_INPUT: bool = {midi_input};\n\
      \x20 const MIDI_OUTPUT: bool = {midi_output};\n\
      \x20 const AUDIO_INPUT: bool = {audio_input};\n\
+     \x20 const PARAMETERS: &'static [ParameterDescriptor] = {library}::patch::PARAMETERS;\n\
      \n\
      \x20 type Patch = Patch;\n\
      \n\
-     \x20 fn build_patch(sample_rate: u32, max_buffer_size: usize, factory: &dyn IoNodeFactory) -> Patch {{\n\
-     \x20   Patch::new(sample_rate, max_buffer_size, factory).0\n\
+     \x20 fn build_patch(sample_rate: u32, max_buffer_size: usize, factory: &dyn IoNodeFactory) -> (Patch, PatchParameters) {{\n\
+     \x20   Patch::new(sample_rate, max_buffer_size, factory)\n\
      \x20 }}\n\
      }}\n\
      \n\

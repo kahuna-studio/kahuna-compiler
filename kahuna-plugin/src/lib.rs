@@ -5,10 +5,12 @@
 //! wrapper around the host formats is `nice-plug`, which neither units nor patches get to see.
 
 mod host_io;
+mod parameters;
 mod player;
 mod plugin;
 
 pub use kahuna_core::io_nodes::IoNodeFactory;
+pub use kahuna_core::parameters::{ParameterDescriptor, PatchParameters};
 pub use kahuna_core::patch::KahunaPatch;
 pub use nice_plug;
 pub use plugin::KahunaPlugin;
@@ -28,9 +30,16 @@ pub trait Instrument: Send + 'static {
   const MIDI_OUTPUT: bool;
   const AUDIO_INPUT: bool;
 
+  /// What the host can automate, in the order of the values that come with the patch.
+  const PARAMETERS: &'static [ParameterDescriptor];
+
   type Patch: KahunaPatch + Send;
 
-  fn build_patch(sample_rate: u32, max_buffer_size: usize, factory: &dyn IoNodeFactory) -> Self::Patch;
+  fn build_patch(
+    sample_rate: u32,
+    max_buffer_size: usize,
+    factory: &dyn IoNodeFactory,
+  ) -> (Self::Patch, PatchParameters);
 }
 
 /// Makes the library a CLAP and a VST3 plugin that plays `$instrument`. Call it once, in the root of
