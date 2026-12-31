@@ -2,6 +2,7 @@
 
 use kahuna_core::dynamic::{DynamicUnit, Wire};
 use kahuna_core::io_nodes::{AudioInputNode, AudioOutputNode, MidiInputNode, MidiOutputNode};
+use kahuna_core::parameters::{ParameterValue, PatchParameters};
 
 use crate::step::Step;
 
@@ -10,7 +11,16 @@ pub(crate) struct Schedule {
     pub wires: Vec<Wire>,
     pub instances: Vec<Instance>,
     pub steps: Vec<Step>,
+    pub parameters: PatchParameters,
+    /// The wires that carry a parameter.
+    pub parameter_wires: Vec<ParameterWire>,
     pub takeover: Takeover,
+}
+
+/// A wire with one lane that holds the value of the parameter `index`.
+pub(crate) struct ParameterWire {
+    pub wire: usize,
+    pub index: usize,
 }
 
 /// An instance of a node, which lives on when the patch changes.
@@ -37,6 +47,13 @@ pub(crate) struct Takeover {
 
 impl Schedule {
     pub fn run(&mut self, frames: usize) {
+        // Read once per block, as generated code does.
+        for &ParameterWire { wire, index } in &self.parameter_wires {
+            match self.parameters.value(index) {
+                ParameterValue::Number(number) => self.wires[wire].parameters_mut::<f32>()[0] = number,
+                ParameterValue::Toggle(flag) => self.wires[wire].parameters_mut::<bool>()[0] = flag,
+            }
+        }
         for step in &mut self.steps {
             step.run(&mut self.wires, &mut self.instances, frames);
         }
@@ -81,6 +98,13 @@ mod tests {
     fn schedule_with_wire(value: f32, takeover: Takeover) -> Schedule {
         let mut wire = WireType::parameter::<f32>().create(1, 0);
         wire.parameters_mut::<f32>()[0] = value;
-        Schedule { wires: vec![wire], instances: Vec::new(), steps: Vec::new(), takeover }
+        Schedule {
+            wires: vec![wire],
+            instances: Vec::new(),
+            steps: Vec::new(),
+            parameters: PatchParameters::default(),
+            parameter_wires: Vec::new(),
+            takeover,
+        }
     }
 }

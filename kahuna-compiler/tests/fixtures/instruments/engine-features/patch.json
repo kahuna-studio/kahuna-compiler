@@ -93,5 +93,13 @@
     "adsr_2.gate": true,
     "adsr_0.release": 0.05,
     "adsr_2.attack": 0.02
-  }
+  },
+
+  "parameters": [
+    { "id": "cutoff", "name": "Cutoff", "port": "filter_0.low_pass_cutoff", "range": [50, 8000], "unit": "Hz", "skew": 0.3 },
+    { "id": "detune", "name": "Detune", "port": "detune_0.scale", "range": [0, 8] },
+    { "id": "release", "name": "Release", "port": "adsr_0.release", "range": [0, 2] },
+    { "id": "drone", "name": "Drone", "port": "adsr_2.gate" },
+    { "id": "clamp_high", "name": "Clamp high", "port": "clamp_0.high", "range": [0, 0.5] }
+  ]
 }

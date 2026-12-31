@@ -10,6 +10,7 @@
 
 mod editor;
 mod layout;
+mod parameters;
 mod planner;
 mod schedule;
 mod step;
@@ -17,6 +18,7 @@ mod step;
 use eyre::Result;
 use kahuna_core::dynamic::UnitRegistry;
 use kahuna_core::io_nodes::IoNodeFactory;
+use kahuna_core::parameters::PatchParameters;
 use kahuna_core::patch::KahunaPatch;
 use kahuna_core::ModuleEnv;
 use kahuna_patch::analysis::AnalyzedPatch;
@@ -25,6 +27,7 @@ pub use crate::editor::{Editor, MAX_PENDING_UPDATES};
 
 use crate::editor::Updates;
 use crate::layout::Layout;
+use crate::parameters::Parameters;
 use crate::schedule::Schedule;
 
 /// A patch that is ready to run.
@@ -39,7 +42,8 @@ impl Engine {
     /// the registry and the catalog of the analysis disagree about a unit, if connected ports have
     /// different value types, or if a merge combines values that cannot be merged.
     pub fn new(patch: &AnalyzedPatch, registry: &UnitRegistry, env: ModuleEnv, factory: &dyn IoNodeFactory) -> Result<Self> {
-        let (schedule, _) = planner::plan(patch, registry, env, factory, &Layout::default())?;
+        let parameters = Parameters::new(&patch.parameters);
+        let (schedule, _) = planner::plan(patch, registry, env, factory, &Layout::default(), parameters.values())?;
         Ok(Self { schedule, updates: None })
     }
 
@@ -51,9 +55,16 @@ impl Engine {
         env: ModuleEnv,
         factory: F,
     ) -> Result<(Self, Editor<F>)> {
-        let (schedule, layout) = planner::plan(patch, &registry, env, &factory, &Layout::default())?;
-        let (editor, updates) = Editor::new(registry, env, factory, layout);
+        let parameters = Parameters::new(&patch.parameters);
+        let (schedule, layout) = planner::plan(patch, &registry, env, &factory, &Layout::default(), parameters.values())?;
+        let (editor, updates) = Editor::new(registry, env, factory, layout, parameters);
         Ok((Self { schedule, updates: Some(updates) }, editor))
+    }
+
+    /// The values of the parameters of the patch, in its order. An engine with an editor changes them with
+    /// [`Editor::set_parameter`], since a change of the patch replaces them.
+    pub fn parameters(&self) -> PatchParameters {
+        self.schedule.parameters.clone()
     }
 }
 

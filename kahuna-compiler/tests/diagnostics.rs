@@ -257,6 +257,25 @@ fn the_range_of_an_operator_follows_from_its_inputs() {
   assert_eq!(analyzed.warnings, []);
 }
 
+#[test]
+fn an_exposed_port_can_receive_the_whole_range_of_its_parameter() {
+  let patch = r#"{ "nodes": [
+      { "id": "lfo_0", "kind": "module", "unit": "kahuna-std/sine" },
+      { "id": "scale_0", "kind": "operator", "unit": "kahuna-std/scale-offset" },
+      { "id": "adsr_0", "kind": "module", "unit": "kahuna-std/adsr" }
+    ], "edges": [
+      { "from": "lfo_0.out", "to": "scale_0.input" },
+      { "from": "scale_0.out", "to": "adsr_0.sustain", "low": -0.2, "high": 0.2 }
+    ], "defaults": { "lfo_0.frequency": 2, "adsr_0.gate": true, "adsr_0.sustain": 0.5, "scale_0.scale": 0.5 },
+    "parameters": [ { "id": "depth", "name": "Depth", "port": "scale_0.scale", "range": [0, 1] } ] }"#;
+
+  let analyzed = analyze(&patch.parse().unwrap(), &instrument().catalog).unwrap();
+
+  assert_eq!(analyzed.ranges.inputs["scale_0.scale"], range(0.0, 1.0));
+  // 'low' and 'high' stand for the ends of this range, so the knob at its default sweeps half of them
+  assert_eq!(analyzed.ranges.outputs["scale_0.out"], range(-1.0, 1.0));
+}
+
 fn range(low: f64, high: f64) -> ValueRange {
   ValueRange([Some(low), Some(high)])
 }

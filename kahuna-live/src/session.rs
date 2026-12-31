@@ -5,6 +5,7 @@ use std::path::Path;
 
 use eyre::{Result, WrapErr};
 use kahuna_core::io_nodes::IoNodeFactory;
+use kahuna_core::parameters::ParameterValue;
 use kahuna_engine::Editor;
 use kahuna_patch::analysis::analyze;
 use kahuna_patch::catalog::StaticCatalog;
@@ -27,6 +28,11 @@ impl<F: IoNodeFactory> Session<F> {
             eprintln!("{warning}");
         }
         self.editor.update(&analyzed)
+    }
+
+    /// Sets a parameter of the patch that was applied last.
+    pub fn set_parameter(&self, id: &str, value: ParameterValue) -> Result<()> {
+        self.editor.set_parameter(id, value)
     }
 
     pub fn apply_text(&mut self, patch: &str) -> Result<()> {

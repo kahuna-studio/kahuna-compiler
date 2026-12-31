@@ -2,11 +2,12 @@
 //!
 //! Requests arrive on the host's stdin, replies leave on its stdout; `docs/live.md` describes them. Every
 //! `patch` request and every line that cannot be read gets exactly one reply, in the order of the requests,
-//! `demo` and `quit` get none. `io` replies come in between, unasked.
+//! `parameter`, `demo` and `quit` get none. `io` replies come in between, unasked.
 
 use std::io::{self, BufRead, Write};
 
 use eyre::{Result, WrapErr};
+use kahuna_core::parameters::ParameterValue;
 use kahuna_patch::patch_graph::PatchGraph;
 use kahuna_runtime::IoActivity;
 use serde::{Deserialize, Serialize};
@@ -17,6 +18,7 @@ use serde::{Deserialize, Serialize};
 enum Request {
     /// The complete patch, as in `patch.json`.
     Patch { patch: serde_json::Value },
+    Parameter { id: String, value: ParameterValue },
     Demo,
     Quit,
 }
@@ -25,6 +27,7 @@ enum Request {
 #[derive(Debug)]
 pub enum Command {
     Patch(PatchGraph),
+    Parameter { id: String, value: ParameterValue },
     Demo,
 }
 
@@ -72,6 +75,7 @@ pub fn serve(
         let reply = match parse_request(&line) {
             Ok(Request::Quit) => break,
             Ok(Request::Demo) => execute(Command::Demo).map(Reply::of),
+            Ok(Request::Parameter { id, value }) => execute(Command::Parameter { id, value }).map(Reply::of),
             Ok(Request::Patch { patch }) => match parse_patch(&patch) {
                 Ok(patch) => execute(Command::Patch(patch)).map(Reply::of),
                 Err(error) => Some(Reply::of(Err(error))),
@@ -118,6 +122,10 @@ mod tests {
                 executed.push("patch");
                 Some(Ok(()))
             }
+            Command::Parameter { .. } => {
+                executed.push("parameter");
+                None
+            }
             Command::Demo => {
                 executed.push("demo");
                 None
@@ -142,6 +150,16 @@ mod tests {
         let (replies, executed) = converse("{\"type\":\"demo\"}\n\n");
 
         assert_eq!(executed, ["demo"]);
+        assert!(replies.is_empty());
+    }
+
+    #[test]
+    fn a_parameter_takes_a_number_or_a_switch_and_has_no_reply() {
+        let input = "{\"type\":\"parameter\",\"id\":\"cutoff\",\"value\":1200}\n{\"type\":\"parameter\",\"id\":\"sync\",\"value\":true}";
+
+        let (replies, executed) = converse(input);
+
+        assert_eq!(executed, ["parameter", "parameter"]);
         assert!(replies.is_empty());
     }
 

@@ -1,6 +1,7 @@
 use kahuna_core::io_nodes::{AudioOutputNode, IoNodeFactory, MidiInputNode};
 use kahuna_core::lane_buffer::LaneBuffer;
 use kahuna_core::midi::MidiEvent;
+use kahuna_core::parameters::{ParameterDescriptor, ParameterKind, PatchParameters};
 use kahuna_core::patch::{EVENT_CAPACITY, KahunaPatch};
 use kahuna_core::{KahunaConverter, KahunaModule, KahunaRegion, ModuleEnv};
 use kahuna_std::converters::midi_event_to_frequency_parameter::MidiEventToFrequencyParameter;
@@ -8,6 +9,17 @@ use kahuna_std::converters::midi_event_to_gate_parameter::MidiEventToGateParamet
 use kahuna_std::modules::adsr_envelope::AdsrEnvelope;
 use kahuna_std::modules::sine_osc::SineOsc;
 use kahuna_std::regions::poly::Poly;
+
+pub const PARAMETERS: &[ParameterDescriptor] = &[ParameterDescriptor {
+    id: "release",
+    name: "Release",
+    kind: ParameterKind::Number {
+        default: 0.2,
+        range: [0.0, 5.0],
+        skew: 1.0,
+        unit: Some("s"),
+    },
+}];
 
 #[allow(non_snake_case)]
 pub struct PatchState {
@@ -50,12 +62,17 @@ pub struct Patch {
     poly_0__adsr_envelope_0: Vec<AdsrEnvelope>,
     audio_out_0: Box<dyn AudioOutputNode>,
 
+    parameters: PatchParameters,
     module_env: ModuleEnv,
     state: PatchState,
 }
 
 impl Patch {
-    pub fn new(sample_rate: u32, max_buffer_size: usize, factory: &dyn IoNodeFactory) -> Self {
+    pub fn new(
+        sample_rate: u32,
+        max_buffer_size: usize,
+        factory: &dyn IoNodeFactory,
+    ) -> (Self, PatchParameters) {
         let poly_0_lanes: usize = 8;
 
         let env = ModuleEnv {
@@ -63,7 +80,9 @@ impl Patch {
             max_buffer_size,
         };
 
-        Self {
+        let parameters = PatchParameters::of(PARAMETERS);
+
+        let patch = Self {
             poly_0_lanes,
 
             midi_in_0: factory.create_midi_in(),
@@ -86,15 +105,19 @@ impl Patch {
 
             audio_out_0: factory.create_audio_out(),
 
+            parameters: parameters.clone(),
             module_env: env,
 
             state: PatchState::new(poly_0_lanes, max_buffer_size),
-        }
+        };
+        (patch, parameters)
     }
 }
 
 impl KahunaPatch for Patch {
     fn process(&mut self, frames: usize) {
+        let parameter_0 = self.parameters.number(0);
+
         self.midi_in_0
             .process(&mut self.state.midi_in_0__midi_events);
 
@@ -129,7 +152,7 @@ impl KahunaPatch for Patch {
                     None,
                     None,
                     None,
-                    None,
+                    Some(parameter_0),
                 ),
                 &mut <AdsrEnvelope as KahunaModule>::Outputs::new(
                     &mut self

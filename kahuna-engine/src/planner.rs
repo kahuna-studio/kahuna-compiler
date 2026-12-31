@@ -6,12 +6,13 @@ use std::ops::Range;
 use eyre::{bail, ensure, eyre, Result, WrapErr};
 use kahuna_core::dynamic::{Call, Combine, DynamicUnit, Source, UnitDescription, UnitRegistry, Wire, WireType};
 use kahuna_core::io_nodes::IoNodeFactory;
+use kahuna_core::parameters::{ParameterValue, PatchParameters};
 use kahuna_core::{MidiEvent, ModuleEnv, PortDirection, PortSpecification, StreamKind, ValueType};
 use kahuna_patch::analysis::{AnalyzedNode, AnalyzedPatch, Behavior, BufferRef, Constant, Domain, MergeMode, ResolvedInput};
 use kahuna_patch::catalog::{Arity, CallStyle, ValueKind};
 
 use crate::layout::{Layout, NodeKey, NodeSlots, Role};
-use crate::schedule::{Instance, Schedule, Takeover};
+use crate::schedule::{Instance, ParameterWire, Schedule, Takeover};
 use crate::step::{LaneCall, MergeStep, Modulation, Runner, Step, Term, UnitStep};
 
 /// Goes through the nodes in the order they run, which is also the order their units are created in.
@@ -23,6 +24,7 @@ pub(crate) fn plan(
     env: ModuleEnv,
     factory: &dyn IoNodeFactory,
     previous: &Layout,
+    parameters: PatchParameters,
 ) -> Result<(Schedule, Layout)> {
     let mut planner = Planner {
         registry,
@@ -34,6 +36,8 @@ pub(crate) fn plan(
         wires: Vec::new(),
         instances: Vec::new(),
         steps: Vec::new(),
+        parameters,
+        parameter_wires: Vec::new(),
         takeover: Takeover::default(),
         layout: Layout::new(),
     };
@@ -54,6 +58,8 @@ struct Planner<'a> {
     wires: Vec<Wire>,
     instances: Vec<Instance>,
     steps: Vec<Step>,
+    parameters: PatchParameters,
+    parameter_wires: Vec<ParameterWire>,
     takeover: Takeover,
     layout: Layout,
 }
@@ -84,8 +90,8 @@ struct InputPort {
 enum Feed<'a> {
     Unconnected,
     Output(&'a BufferRef),
-    /// A wire with one lane that holds the default of the port.
-    Constant(usize),
+    /// A wire with one lane that holds the parameter or the default of the port.
+    Value(usize),
     Modulated(ModulatedFeed<'a>),
 }
 
@@ -275,7 +281,14 @@ impl<'a> Planner<'a> {
             .filter(|(key, _)| matches!(key.role, Role::AudioOut | Role::MidiOut) && !self.layout.contains_key(key))
             .map(|(_, slots)| slots.instances.start);
         self.takeover.removed_outputs.extend(removed_outputs);
-        let schedule = Schedule { wires: self.wires, instances: self.instances, steps: self.steps, takeover: self.takeover };
+        let schedule = Schedule {
+            wires: self.wires,
+            instances: self.instances,
+            steps: self.steps,
+            parameters: self.parameters,
+            parameter_wires: self.parameter_wires,
+            takeover: self.takeover,
+        };
         (schedule, self.layout)
     }
 
@@ -335,10 +348,8 @@ impl<'a> Planner<'a> {
                 feeds.push(self.add_modulated_feed(node, input, port)?);
             } else if !input.connections.is_empty() {
                 feeds.extend(input.connections.iter().map(|connection| Feed::Output(&connection.source)));
-            } else if let Some(constant) = input.default {
-                feeds.push(Feed::Constant(self.add_constant(constant, port)?));
             } else {
-                feeds.push(Feed::Unconnected);
+                feeds.push(self.add_value(input, port)?.map_or(Feed::Unconnected, Feed::Value));
             }
         }
         Ok(feeds)
@@ -350,10 +361,12 @@ impl<'a> Planner<'a> {
             "input '{}' cannot be modulated: it is not an f32 parameter",
             port.name
         );
-        let start = match (input.connections.first(), input.default) {
-            (Some(connection), _) => Feed::Output(&connection.source),
-            (None, Some(constant)) => Feed::Constant(self.add_constant(constant, port)?),
-            (None, None) => bail!("input '{}' is modulated but has no value to start from", port.name),
+        let start = match input.connections.first() {
+            Some(connection) => Feed::Output(&connection.source),
+            None => match self.add_value(input, port)? {
+                Some(wire) => Feed::Value(wire),
+                None => bail!("input '{}' is modulated but has no value to start from", port.name),
+            },
         };
         for modulation in &input.modulations {
             let wire = self.output_wire(&modulation.source)?;
@@ -398,7 +411,7 @@ impl<'a> Planner<'a> {
         match feed {
             Feed::Unconnected => Ok(None),
             Feed::Output(buffer) => self.source_in_lane(buffer, lane, run_lanes).map(Some),
-            Feed::Constant(wire) => Ok(Some(Source { wire: *wire, lane: 0 })),
+            Feed::Value(wire) => Ok(Some(Source { wire: *wire, lane: 0 })),
             Feed::Modulated(_) => bail!("a modulated value cannot be the start of another one"),
         }
     }
@@ -409,6 +422,23 @@ impl<'a> Planner<'a> {
     fn source_in_lane(&self, buffer: &BufferRef, lane: usize, run_lanes: usize) -> Result<Source> {
         let wire = self.output_wire(buffer)?;
         Ok(Source { wire, lane: lane / (run_lanes / self.lane_count(&buffer.domain)) })
+    }
+
+    /// The wire of an input without a cable: of its parameter, else of its default, else none.
+    fn add_value(&mut self, input: &ResolvedInput, port: &InputPort) -> Result<Option<usize>> {
+        let constant = match input.parameter {
+            Some(index) => Some(match self.parameters.value(index) {
+                ParameterValue::Number(number) => Constant::Number(number),
+                ParameterValue::Toggle(flag) => Constant::Bool(flag),
+            }),
+            None => input.default,
+        };
+        let Some(constant) = constant else { return Ok(None) };
+        let wire = self.add_constant(constant, port)?;
+        if let Some(index) = input.parameter {
+            self.parameter_wires.push(ParameterWire { wire, index });
+        }
+        Ok(Some(wire))
     }
 
     fn add_constant(&mut self, constant: Constant, port: &InputPort) -> Result<usize> {

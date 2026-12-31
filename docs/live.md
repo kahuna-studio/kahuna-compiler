@@ -59,6 +59,7 @@ Requests:
 | Request                              | Meaning                                                  | Reply                   |
 |--------------------------------------|----------------------------------------------------------|-------------------------|
 | `{"type":"patch","patch":{…}}`       | Play this patch, the complete contents of `patch.json`   | `applied` or `rejected` |
+| `{"type":"parameter","id":"cutoff","value":1200}` | Set a [parameter](patch-format.md#parameters) of the patch that plays, a number or `true` or `false` | none |
 | `{"type":"demo"}`                    | Play the demo notes                                      | none                    |
 | `{"type":"quit"}`                    | Stop; closing stdin does the same                        | none                    |
 
@@ -74,6 +75,10 @@ Replies:
 The second line, after `ready`, is the reply for the `patch.json` the host started with. Every `patch` request and
 every unreadable line gets exactly one reply, in the order of the requests. The host does not write `patch.json`;
 saving it is up to the sender.
+
+A number is limited to the range of its parameter, and it counts from the next block on. A parameter keeps the value
+that was set when the patch changes, as long as the patch starts it at the same value; a new start value replaces it.
+An unknown id or a value of the wrong kind changes nothing and is reported on stderr.
 
 `io` replies are not asked for and can come anywhere after the second line. While something happens, one is sent every
 50 ms, and one more when it gets silent. `audio_in` and `audio_out` are the peak levels at the devices, 1.0 is full

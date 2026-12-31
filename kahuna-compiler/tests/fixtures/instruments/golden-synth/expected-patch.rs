@@ -6,6 +6,20 @@ use kahuna_core::{
     lane_buffer::LaneBuffer, midi::MidiEvent, patch::KahunaPatch, KahunaConverter,
     KahunaModule, KahunaRegion, Mix, ModuleEnv,
 };
+#[allow(unused_imports)]
+use kahuna_core::parameters::{ParameterDescriptor, ParameterKind, PatchParameters};
+pub const PARAMETERS: &[ParameterDescriptor] = &[
+    ParameterDescriptor {
+        id: "release",
+        name: "Release",
+        kind: ParameterKind::Number {
+            default: 0.2f32,
+            range: [0f32, 5f32],
+            skew: 1f32,
+            unit: Some("s"),
+        },
+    },
+];
 #[allow(non_snake_case)]
 pub struct PatchState {
     midi_in_0__midi_events: Vec<MidiEvent>,
@@ -55,6 +69,7 @@ pub struct Patch {
     >,
     poly_0__adsr_0: Vec<kahuna_std::modules::adsr_envelope::AdsrEnvelope>,
     audio_out_0: Box<dyn AudioOutputNode>,
+    parameters: PatchParameters,
     module_env: ModuleEnv,
     state: PatchState,
 }
@@ -64,13 +79,14 @@ impl Patch {
         sample_rate: u32,
         max_buffer_size: usize,
         factory: &dyn IoNodeFactory,
-    ) -> Self {
+    ) -> (Self, PatchParameters) {
         let poly_0_lanes: usize = 8usize;
         let env = ModuleEnv {
             sample_rate,
             max_buffer_size,
         };
-        Self {
+        let parameters = PatchParameters::of(PARAMETERS);
+        let patch = Self {
             poly_0_lanes,
             midi_in_0: factory.create_midi_in(),
             poly_0: <kahuna_std::regions::poly::Poly as KahunaRegion>::new(
@@ -94,13 +110,16 @@ impl Patch {
                 .map(|_| kahuna_std::modules::adsr_envelope::AdsrEnvelope::new(&env))
                 .collect(),
             audio_out_0: factory.create_audio_out(),
+            parameters: parameters.clone(),
             module_env: env,
             state: PatchState::new(poly_0_lanes, max_buffer_size),
-        }
+        };
+        (patch, parameters)
     }
 }
 impl KahunaPatch for Patch {
     fn process(&mut self, frames: usize) {
+        let parameter_0 = self.parameters.number(0usize);
         self.midi_in_0.process(&mut self.state.midi_in_0__midi_events);
         self.poly_0
             .process(&self.state.midi_in_0__midi_events, &mut self.state.poly_0__out);
@@ -131,7 +150,7 @@ impl KahunaPatch for Patch {
                         None,
                         None,
                         None,
-                        None,
+                        Some(parameter_0),
                     ),
                     &mut <kahuna_std::modules::adsr_envelope::AdsrEnvelope as kahuna_core::KahunaModule>::Outputs::new(
                         &mut self.state.poly_0__adsr_0__envelope.lane_mut(lane)[..frames],

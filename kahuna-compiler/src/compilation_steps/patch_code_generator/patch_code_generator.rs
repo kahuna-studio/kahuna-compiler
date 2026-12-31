@@ -1,5 +1,6 @@
 use kahuna_patch::analysis::{Modulation, rust_name, AnalyzedNode, AnalyzedPatch, Behavior, BufferRef, Connection, Constant, Domain, MergeMode, ResolvedInput};
 use kahuna_patch::catalog::{Arity, CallStyle, UnitSpec, ValueKind};
+use kahuna_patch::parameters::{AnalyzedParameter, ParameterValues};
 use eyre::{bail, ensure, eyre, Result, WrapErr};
 use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote};
@@ -12,12 +13,14 @@ pub fn generate_patch_source(patch: &AnalyzedPatch) -> Result<String> {
 
 fn emit_file(patch: &AnalyzedPatch) -> Result<TokenStream> {
   let imports = emit_imports();
+  let parameters = emit_parameters(&patch.parameters);
   let state = emit_state(patch);
   let patch_type = emit_patch(patch)?;
   let process = emit_process(patch)?;
 
   Ok(quote! {
         #imports
+        #parameters
         #state
         #patch_type
         #process
@@ -34,7 +37,35 @@ fn emit_imports() -> TokenStream {
             patch::KahunaPatch,
             KahunaConverter, KahunaModule, KahunaRegion, Mix, ModuleEnv,
         };
+        #[allow(unused_imports)]
+        use kahuna_core::parameters::{ParameterDescriptor, ParameterKind, PatchParameters};
     }
+}
+
+// ---------------------------------------------------------------------------
+// Parameters: what a host can automate, in the order of the patch
+// ---------------------------------------------------------------------------
+
+fn emit_parameters(parameters: &[AnalyzedParameter]) -> TokenStream {
+  let descriptors = parameters.iter().map(emit_descriptor);
+  quote! {
+        pub const PARAMETERS: &[ParameterDescriptor] = &[#(#descriptors),*];
+    }
+}
+
+fn emit_descriptor(parameter: &AnalyzedParameter) -> TokenStream {
+  let AnalyzedParameter { id, name, values, .. } = parameter;
+  let kind = match values {
+    ParameterValues::Number { default, range: [low, high], skew, unit } => {
+      let unit = match unit {
+        Some(unit) => quote!(Some(#unit)),
+        None => quote!(None),
+      };
+      quote!(ParameterKind::Number { default: #default, range: [#low, #high], skew: #skew, unit: #unit })
+    }
+    ParameterValues::Toggle { default } => quote!(ParameterKind::Toggle { default: #default }),
+  };
+  quote!(ParameterDescriptor { id: #id, name: #name, kind: #kind })
 }
 
 // ---------------------------------------------------------------------------
@@ -159,11 +190,17 @@ fn emit_patch(patch: &AnalyzedPatch) -> Result<TokenStream> {
     .map(|instance| &instance.initializer)
     .collect::<Vec<_>>();
 
+  // without a parameter that has an effect, nothing would read the field
+  let has_bound_parameters = bound_parameters(patch).next().is_some();
+  let parameter_field = has_bound_parameters.then(|| quote!(parameters: PatchParameters,));
+  let parameter_initializer = has_bound_parameters.then(|| quote!(parameters: parameters.clone(),));
+
   Ok(quote! {
         #[allow(non_snake_case)]
         pub struct Patch {
             #(#voice_idents: usize,)*
             #(#instance_idents: #instance_types,)*
+            #parameter_field
             module_env: ModuleEnv,
             state: PatchState,
         }
@@ -174,20 +211,23 @@ fn emit_patch(patch: &AnalyzedPatch) -> Result<TokenStream> {
                 sample_rate: u32,
                 max_buffer_size: usize,
                 factory: &dyn IoNodeFactory,
-            ) -> Self {
+            ) -> (Self, PatchParameters) {
                 #(let #voice_idents: usize = #voice_counts;)*
 
                 let env = ModuleEnv {
                     sample_rate,
                     max_buffer_size,
                 };
+                let parameters = PatchParameters::of(PARAMETERS);
 
-                Self {
+                let patch = Self {
                     #(#voice_idents,)*
                     #(#instance_idents: #instance_initializers,)*
+                    #parameter_initializer
                     module_env: env,
                     state: PatchState::new(#(#voice_idents,)* max_buffer_size),
-                }
+                };
+                (patch, parameters)
             }
         }
     })
@@ -278,10 +318,13 @@ fn emit_process(patch: &AnalyzedPatch) -> Result<TokenStream> {
     .collect::<Result<Vec<_>>>()?;
 
   let restarts = patch.nodes.iter().filter_map(restart_call);
+  // Read once per block, so that all lanes get the same value.
+  let parameter_reads = bound_parameters(patch).map(|index| emit_parameter_read(index, &patch.parameters[index]));
 
   Ok(quote! {
         impl KahunaPatch for Patch {
             fn process(&mut self, frames: usize) {
+                #(#parameter_reads)*
                 #(#steps)*
             }
 
@@ -290,6 +333,21 @@ fn emit_process(patch: &AnalyzedPatch) -> Result<TokenStream> {
             }
         }
     })
+}
+
+/// The indices of the parameters an input starts from, in the order of the patch.
+fn bound_parameters(patch: &AnalyzedPatch) -> impl Iterator<Item = usize> {
+  (0..patch.parameters.len()).filter(|index| {
+    patch.nodes.iter().flat_map(|node| &node.inputs).any(|input| input.parameter == Some(*index))
+  })
+}
+
+fn emit_parameter_read(index: usize, parameter: &AnalyzedParameter) -> TokenStream {
+  let variable = parameter_ident(index);
+  match parameter.values {
+    ParameterValues::Number { .. } => quote!(let #variable = self.parameters.number(#index);),
+    ParameterValues::Toggle { .. } => quote!(let #variable = self.parameters.toggle(#index);),
+  }
 }
 
 /// Restarts the instances of a node, if it has any. IO nodes belong to the host, which resets them itself.
@@ -541,10 +599,9 @@ fn emit_value_operator(node: &AnalyzedNode, spec: &UnitSpec, fold: bool) -> Resu
   let mut arguments = Vec::new();
   for input in &node.inputs {
     if input.connections.is_empty() {
-      let default = input
-        .default
+      let value = unconnected_value(input)
         .ok_or_else(|| eyre!("input '{}.{}' is not connected and has no default", node.id, input.port.name))?;
-      arguments.push(constant_expression(default));
+      arguments.push(value);
     }
     for connection in &input.connections {
       arguments.push(operator_argument(&connection.source, &node.run_domain, per_sample));
@@ -657,24 +714,21 @@ fn module_arguments(node: &AnalyzedNode, type_path: &str) -> Result<TokenStream>
     })
 }
 
-/// A connection, else the default of the patch, else nothing: the module resolves its own default.
+/// A connection, else the parameter, else the default of the patch, else nothing: the module resolves its own default.
 /// Modulations are added to the connection or the default, which a modulated input has one of.
 fn module_input_argument(input: &ResolvedInput, consumer: &Domain) -> TokenStream {
   if !input.modulations.is_empty() {
     let value = modulated_value(input, consumer);
     return if input.port.arity == Arity::Optional { quote!(Some(#value)) } else { value };
   }
-  match (input.connections.first(), input.default, input.port.arity) {
+  match (input.connections.first(), unconnected_value(input), input.port.arity) {
     (Some(connection), _, Arity::Optional) => {
       let value = read_expression(&connection.source, consumer);
       quote!(Some(#value))
     }
     (Some(connection), _, _) => read_expression(&connection.source, consumer),
-    (None, Some(default), Arity::Optional) => {
-      let value = constant_expression(default);
-      quote!(Some(#value))
-    }
-    (None, Some(default), _) => constant_expression(default),
+    (None, Some(value), Arity::Optional) => quote!(Some(#value)),
+    (None, Some(value), _) => value,
     (None, None, _) => quote!(None),
   }
 }
@@ -682,9 +736,9 @@ fn module_input_argument(input: &ResolvedInput, consumer: &Domain) -> TokenStrea
 /// `start + offset + scale * source + ..`, limited to the range of the port, with the value of a signal at
 /// the start of the block.
 fn modulated_value(input: &ResolvedInput, consumer: &Domain) -> TokenStream {
-  let start = match (input.connections.first(), input.default) {
+  let start = match (input.connections.first(), unconnected_value(input)) {
     (Some(connection), _) => read_expression(&connection.source, consumer),
-    (None, Some(default)) => constant_expression(default),
+    (None, Some(value)) => value,
     (None, None) => unreachable!("a modulated input has a start value, which the analysis checks"),
   };
   let modulations = input.modulations.iter().map(|modulation| modulation_term(modulation, consumer));
@@ -711,6 +765,17 @@ fn modulation_term(modulation: &Modulation, consumer: &Domain) -> TokenStream {
     quote!(+ (#scale) * #value)
   } else {
     quote!(+ ((#offset) + (#scale) * #value))
+  }
+}
+
+/// The value of an input without a cable: its parameter, else its default.
+fn unconnected_value(input: &ResolvedInput) -> Option<TokenStream> {
+  match input.parameter {
+    Some(index) => {
+      let variable = parameter_ident(index);
+      Some(quote!(#variable))
+    }
+    None => input.default.map(constant_expression),
   }
 }
 
@@ -770,6 +835,11 @@ fn whole_buffer_mut(output: &BufferRef) -> TokenStream {
 // ---------------------------------------------------------------------------
 // Naming and lookup helpers
 // ---------------------------------------------------------------------------
+
+/// The local variable of `process` that holds the value of a parameter.
+fn parameter_ident(index: usize) -> Ident {
+  format_ident!("parameter_{}", index)
+}
 
 fn lanes_ident(region_id: &str) -> Ident {
   format_ident!("{}_lanes", rust_name(region_id))

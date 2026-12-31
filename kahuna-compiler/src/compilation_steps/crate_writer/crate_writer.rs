@@ -280,7 +280,7 @@ fn main_source(metadata: &InstrumentMetadata) -> String {
      \n\
      fn main() -> ExitCode {{\n\
      \x20 let result = run_standalone({MAX_BUFFER_SIZE}, |sample_rate, max_buffer_size, factory| {{\n\
-     \x20   Patch::new(sample_rate, max_buffer_size, factory)\n\
+     \x20   Patch::new(sample_rate, max_buffer_size, factory).0\n\
      \x20 }});\n\
      \x20 match result {{\n\
      \x20   Ok(()) => ExitCode::SUCCESS,\n\
@@ -319,7 +319,7 @@ fn plugin_source(metadata: &InstrumentMetadata, interfaces: PluginInterfaces) ->
      \x20 type Patch = Patch;\n\
      \n\
      \x20 fn build_patch(sample_rate: u32, max_buffer_size: usize, factory: &dyn IoNodeFactory) -> Patch {{\n\
-     \x20   Patch::new(sample_rate, max_buffer_size, factory)\n\
+     \x20   Patch::new(sample_rate, max_buffer_size, factory).0\n\
      \x20 }}\n\
      }}\n\
      \n\
@@ -410,7 +410,7 @@ mod tests {
     assert!(main.contains("use my_synth::patch::Patch;"), "{main}");
     assert!(main.contains("fn main() -> ExitCode {"), "{main}");
     assert!(main.contains("run_standalone(2048, |sample_rate, max_buffer_size, factory| {"), "{main}");
-    assert!(main.contains("Patch::new(sample_rate, max_buffer_size, factory)"), "{main}");
+    assert!(main.contains("Patch::new(sample_rate, max_buffer_size, factory).0"), "{main}");
     assert!(main.contains("eprintln!(\"Error: {error}\");"), "{main}");
     assert!(main.contains("ExitCode::FAILURE"), "{main}");
   }

@@ -107,6 +107,9 @@ pub struct ResolvedInput {
   /// Without a connection: the value from the `defaults` of the patch, else the default of a value
   /// operator's port. `None` for a module's port that is left to the module's own default.
   pub default: Option<Constant>,
+  /// Without a connection: the index in `AnalyzedPatch::parameters` of the parameter that takes the place
+  /// of `default` when the patch runs.
+  pub parameter: Option<usize>,
 }
 
 #[derive(Debug, Clone)]
@@ -187,7 +190,8 @@ pub fn analyze(graph: &PatchGraph, catalog: &dyn UnitCatalog) -> Result<Analyzed
   analysis.diagnostics.extend(parameter_diagnostics);
 
   if analysis.diagnostics.iter().all(|diagnostic| diagnostic.severity == Severity::Warning) {
-    let ranges = derive_ranges(&analysis.nodes);
+    bind_parameters(&mut analysis.nodes, &parameters);
+    let ranges = derive_ranges(&analysis.nodes, &parameters);
     let unmapped = map_modulation_sources(&mut analysis.nodes, &ranges);
     if !unmapped.is_empty() {
       return Err(Diagnostics([analysis.diagnostics, unmapped].concat()));
@@ -543,6 +547,7 @@ fn resolve_input(
     connections,
     modulations,
     default: constant.or(port.default.map(Constant::Number)),
+    parameter: None,
   }
 }
 
@@ -609,6 +614,20 @@ fn modulation(target: &str, edge: &Edge, source: &BufferRef) -> Result<Modulatio
     high: offset("high", &edge.high)?,
     source_range: [0.0, 1.0],
   })
+}
+
+/// Marks the inputs that start from a parameter. A parameter of a port that a cable feeds has no effect.
+fn bind_parameters(nodes: &mut [AnalyzedNode], parameters: &[AnalyzedParameter]) {
+  for (index, parameter) in parameters.iter().enumerate() {
+    let input = nodes
+      .iter_mut()
+      .filter(|node| node.id == parameter.node)
+      .flat_map(|node| node.inputs.iter_mut())
+      .find(|input| input.port.name == parameter.port);
+    if let Some(input) = input.filter(|input| input.connections.is_empty()) {
+      input.parameter = Some(index);
+    }
+  }
 }
 
 /// `low` and `high` say what the ends of a source's range add, so the source needs a range with both ends.

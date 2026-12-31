@@ -3,6 +3,7 @@ use std::marker::PhantomData;
 pub mod port_manifest;
 pub mod midi;
 pub mod lane_buffer;
+pub mod parameters;
 pub mod patch;
 pub mod io_nodes;
 pub mod mix;

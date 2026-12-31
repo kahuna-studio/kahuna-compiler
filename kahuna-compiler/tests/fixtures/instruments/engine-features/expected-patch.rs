@@ -6,6 +6,57 @@ use kahuna_core::{
     lane_buffer::LaneBuffer, midi::MidiEvent, patch::KahunaPatch, KahunaConverter,
     KahunaModule, KahunaRegion, Mix, ModuleEnv,
 };
+#[allow(unused_imports)]
+use kahuna_core::parameters::{ParameterDescriptor, ParameterKind, PatchParameters};
+pub const PARAMETERS: &[ParameterDescriptor] = &[
+    ParameterDescriptor {
+        id: "cutoff",
+        name: "Cutoff",
+        kind: ParameterKind::Number {
+            default: 1200f32,
+            range: [50f32, 8000f32],
+            skew: 0.3f32,
+            unit: Some("Hz"),
+        },
+    },
+    ParameterDescriptor {
+        id: "detune",
+        name: "Detune",
+        kind: ParameterKind::Number {
+            default: 2.5f32,
+            range: [0f32, 8f32],
+            skew: 1f32,
+            unit: None,
+        },
+    },
+    ParameterDescriptor {
+        id: "release",
+        name: "Release",
+        kind: ParameterKind::Number {
+            default: 0.05f32,
+            range: [0f32, 2f32],
+            skew: 1f32,
+            unit: None,
+        },
+    },
+    ParameterDescriptor {
+        id: "drone",
+        name: "Drone",
+        kind: ParameterKind::Toggle {
+            default: true,
+        },
+    },
+    ParameterDescriptor {
+        id: "clamp_high",
+        name: "Clamp high",
+        kind: ParameterKind::Number {
+            default: 0.05f32,
+            range: [0f32, 0.5f32],
+            skew: 1f32,
+            unit: None,
+        },
+    },
+];
 #[allow(non_snake_case)]
 pub struct PatchState {
     midi_in_0__midi_events: Vec<MidiEvent>,
@@ -134,6 +185,7 @@ pub struct Patch {
     adsr_2: kahuna_std::modules::adsr_envelope::AdsrEnvelope,
     sine_0: kahuna_std::modules::sine_osc::SineOsc,
     audio_out_0: Box<dyn AudioOutputNode>,
+    parameters: PatchParameters,
     module_env: ModuleEnv,
     state: PatchState,
 }
@@ -143,14 +195,15 @@ impl Patch {
         sample_rate: u32,
         max_buffer_size: usize,
         factory: &dyn IoNodeFactory,
-    ) -> Self {
+    ) -> (Self, PatchParameters) {
         let poly_0_lanes: usize = 3usize;
         let unison_0_lanes: usize = 2usize;
         let env = ModuleEnv {
             sample_rate,
             max_buffer_size,
         };
-        Self {
+        let parameters = PatchParameters::of(PARAMETERS);
+        let patch = Self {
             poly_0_lanes,
             unison_0_lanes,
             midi_in_0: factory.create_midi_in(),
@@ -203,13 +256,20 @@ impl Patch {
             adsr_2: kahuna_std::modules::adsr_envelope::AdsrEnvelope::new(&env),
             sine_0: kahuna_std::modules::sine_osc::SineOsc::new(&env),
             audio_out_0: factory.create_audio_out(),
+            parameters: parameters.clone(),
             module_env: env,
             state: PatchState::new(poly_0_lanes, unison_0_lanes, max_buffer_size),
-        }
+        };
+        (patch, parameters)
     }
 }
 impl KahunaPatch for Patch {
     fn process(&mut self, frames: usize) {
+        let parameter_0 = self.parameters.number(0usize);
+        let parameter_1 = self.parameters.number(1usize);
+        let parameter_2 = self.parameters.number(2usize);
+        let parameter_3 = self.parameters.toggle(3usize);
+        let parameter_4 = self.parameters.number(4usize);
         self.midi_in_0.process(&mut self.state.midi_in_0__midi_events);
         self.sine_lfo
             .process(
@@ -235,7 +295,7 @@ impl KahunaPatch for Patch {
                 out[frame] = kahuna_std::value_operators::comparison::clamp(
                     self.state.noise_0__out[frame],
                     -0.05f32,
-                    0.05f32,
+                    parameter_4,
                 );
             }
         }
@@ -273,7 +333,7 @@ impl KahunaPatch for Patch {
                         None,
                         None,
                         None,
-                        Some(0.05f32),
+                        Some(parameter_2),
                     ),
                     &mut <kahuna_std::modules::adsr_envelope::AdsrEnvelope as kahuna_core::KahunaModule>::Outputs::new(
                         &mut self.state.poly_0__adsr_0__envelope.lane_mut(lane)[..frames],
@@ -298,7 +358,7 @@ impl KahunaPatch for Patch {
         for lane in 0..self.poly_0_lanes * self.unison_0_lanes {
             self.state.unison_0__detune_0__out[lane] = kahuna_std::value_operators::arithmetic::scale_offset(
                 self.state.unison_0__position[lane],
-                2.5f32,
+                parameter_1,
                 0f32,
             );
             self.state.unison_0__frequency_0__out[lane] = kahuna_std::value_operators::arithmetic::add(
@@ -378,7 +438,7 @@ impl KahunaPatch for Patch {
                         &self.state.poly_0__merge_0__out.lane(lane)[..frames],
                         None,
                         Some(
-                            (1200f32
+                            (parameter_0
                                 + (900f32)
                                     * (&self.state.sine_lfo__out[..frames])
                                         .first()
@@ -390,7 +450,8 @@ impl KahunaPatch for Patch {
                         ),
                         Some(
                             (0.5f32
-                                + (-0.1f32) * self.state.poly_0__merge_position__out[lane])
+                                + (-0.03125f32)
+                                    * self.state.poly_0__merge_position__out[lane])
                                 .max(0f32)
                                 .min(1f32),
                         ),
@@ -455,7 +516,7 @@ impl KahunaPatch for Patch {
         self.adsr_2
             .process(
                 &<kahuna_std::modules::adsr_envelope::AdsrEnvelope as kahuna_core::KahunaModule>::Inputs::new(
-                    true,
+                    parameter_3,
                     Some(0.02f32),
                     None,
                     None,

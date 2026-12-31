@@ -99,6 +99,13 @@ fn serve_channel(
     meter::report(instrument.io_meter(), io::stdout());
     channel::serve(io::stdin().lock(), output, |request| match request {
         channel::Command::Patch(patch) => Some(session.apply(&patch)),
+        channel::Command::Parameter { id, value } => {
+            // A knob sends many of these, so they have no reply.
+            if let Err(error) = session.set_parameter(&id, value) {
+                eprintln!("{error:#}");
+            }
+            None
+        }
         channel::Command::Demo => {
             instrument.play_demo();
             None

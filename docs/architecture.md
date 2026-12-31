@@ -27,7 +27,7 @@ units are Rust code, declared with attribute macros, and patches are JSON.
   without distinguishing them.
 - **Patch** — a graph that wires units together, using I/O nodes to connect to the outside world.
 - **Parameter definition** — one value exposed for host automation: id, name, port, range. Hand-maintained in
-  [`patch.json`](patch-format.md#parameters); built instruments do not have them yet. The compiler can suggest a
+  [`patch.json`](patch-format.md#parameters). The compiler can suggest a
   starting set from a patch's unconnected ports and the parameters a library manifest declares for a unit, but the
   authored section is the source of truth, not something continuously derived.
 - **Library** (unit library) — a collection of units that is distributed and versioned together, e.g. `kahuna-std`,
@@ -144,9 +144,16 @@ part compares the generated `patch.rs` with `tests/fixtures/instruments/golden-s
 the generator that is intended means copying the new `patch.rs` over that file. The ignored part builds the instrument
 twice, checks that the second build reuses `.kahuna/rust/target`, and starts the executable (`cargo test -- --ignored`).
 
-Planned, in this order:
+## Parameters at run time
 
-- `PatchParameters` / `PARAMETERS` generated from the `parameters` section of `patch.json`.
+The generated `patch.rs` has a `PARAMETERS` table with what is known about each parameter, and `Patch::new` returns the
+patch together with its `PatchParameters`. These hold one atomic value per parameter, in the order of the table, so
+another thread sets them while the patch plays on the audio thread, without a lock. `process` reads every parameter once
+per block, so all lanes get the same value. A reset of the patch leaves them as they are. The types are in
+`kahuna_core::parameters` and are the same for both backends.
+
+An engine writes the values into wires before each block. A change of the patch brings a new set of values, in which
+the [editor](#changing-the-patch-while-it-plays) keeps what was set for parameters that start where they did.
 
 ## Describing what a patch can be made of
 
@@ -403,7 +410,7 @@ instances (one per lane, in the order generated code creates them) and one step 
 they do in generated code.
 
 What generated code writes into a call, the engine prepares in wires. A default of the patch is a wire with one value.
-A modulated port is a wire with one value per lane, computed before every call. Merges use the function of the wire
+A parameter is a wire with one value too. A modulated port is a wire with one value per lane, computed before every call. Merges use the function of the wire
 type. Building the engine fails, with the node in the message, if a unit is not in the registry, if the registry and
 the catalog disagree about the ports of a unit, if connected ports have different value types (compared as types, not
 by name), or if a merge gets values that don't implement `Mix`.
@@ -519,7 +526,7 @@ calls `process`. `nice-plug` stays behind it, neither units nor patches see it.
   `reset(&mut self, env, lanes)`) where a unit has that method.
 - **The audio thread does not allocate.** Event buffers have room for 1024 events from the start. A unit must not
   allocate in `process`, and one whose `init` allocates needs a `reset` that clears what it has in place.
-- There are no automation parameters and no UI yet. Of MIDI only notes arrive, on any channel.
+- Parameters are not exposed to the host yet, and there is no UI. Of MIDI only notes arrive, on any channel.
 
 `scripts/validate-plugins.sh` builds the examples as plugins and runs `clap-validator` and `pluginval` on them, a
 second time with `kahuna-plugin/assert_process_allocs`, which ends the process when the audio thread allocates. CI

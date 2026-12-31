@@ -30,5 +30,9 @@
 
     { "from": "merge_0.out", "to": "audio_out_0.left" },
     { "from": "merge_0.out", "to": "audio_out_0.right" }
+  ],
+
+  "parameters": [
+    { "id": "release", "name": "Release", "port": "adsr_0.release", "range": [0, 5], "unit": "s" }
   ]
 }

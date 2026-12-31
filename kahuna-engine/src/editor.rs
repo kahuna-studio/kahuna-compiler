@@ -9,10 +9,12 @@ use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use eyre::{ensure, eyre, Result};
 use kahuna_core::dynamic::UnitRegistry;
 use kahuna_core::io_nodes::IoNodeFactory;
+use kahuna_core::parameters::ParameterValue;
 use kahuna_core::ModuleEnv;
 use kahuna_patch::analysis::AnalyzedPatch;
 
 use crate::layout::Layout;
+use crate::parameters::Parameters;
 use crate::planner;
 use crate::schedule::Schedule;
 
@@ -26,6 +28,8 @@ pub struct Editor<F> {
     factory: F,
     /// Where the nodes of the schedule sent last have their instances and outputs.
     layout: Layout,
+    /// The parameters of the schedule sent last.
+    parameters: Parameters,
     updates: SyncSender<Schedule>,
     retired: Receiver<Schedule>,
     /// Schedules sent whose replaced schedule has not come back.
@@ -39,7 +43,7 @@ pub(crate) struct Updates {
 }
 
 impl<F: IoNodeFactory> Editor<F> {
-    pub(crate) fn new(registry: UnitRegistry, env: ModuleEnv, factory: F, layout: Layout) -> (Self, Updates) {
+    pub(crate) fn new(registry: UnitRegistry, env: ModuleEnv, factory: F, layout: Layout, parameters: Parameters) -> (Self, Updates) {
         let (update_sender, update_receiver) = sync_channel(MAX_PENDING_UPDATES);
         let (retired_sender, retired_receiver) = sync_channel(MAX_PENDING_UPDATES);
         let editor = Self {
@@ -47,6 +51,7 @@ impl<F: IoNodeFactory> Editor<F> {
             env,
             factory,
             layout,
+            parameters,
             updates: update_sender,
             retired: retired_receiver,
             pending: 0,
@@ -58,6 +63,8 @@ impl<F: IoNodeFactory> Editor<F> {
     /// instances and the values of their outputs; a node is the same as before if it has the same id and
     /// unit and is in the same regions with the same numbers of lanes (for a region, its own as well).
     ///
+    /// A parameter that was there before with the same default keeps its value.
+    ///
     /// On an error the engine goes on as before. Fails as [`crate::Engine::new`] does, if the engine no
     /// longer exists, or if it has not taken over the last [`MAX_PENDING_UPDATES`] changes.
     pub fn update(&mut self, patch: &AnalyzedPatch) -> Result<()> {
@@ -66,11 +73,21 @@ impl<F: IoNodeFactory> Editor<F> {
             self.pending < MAX_PENDING_UPDATES,
             "the engine has not taken over the last {MAX_PENDING_UPDATES} changes: is it running?"
         );
-        let (schedule, layout) = planner::plan(patch, &self.registry, self.env, &self.factory, &self.layout)?;
+        let parameters = Parameters::new(&patch.parameters);
+        parameters.keep_values_of(&self.parameters);
+        let (schedule, layout) =
+            planner::plan(patch, &self.registry, self.env, &self.factory, &self.layout, parameters.values())?;
         self.updates.try_send(schedule).map_err(|_| eyre!("the engine no longer exists"))?;
         self.layout = layout;
+        self.parameters = parameters;
         self.pending += 1;
         Ok(())
+    }
+
+    /// Sets a parameter of the patch of the last change, a number limited to its range. The engine plays
+    /// with the value from its next block on. Fails for an unknown id and a value of the wrong kind.
+    pub fn set_parameter(&self, id: &str, value: ParameterValue) -> Result<()> {
+        self.parameters.set(id, value)
     }
 
     /// Drops the schedules the engine has replaced, and with them the instances of removed nodes.

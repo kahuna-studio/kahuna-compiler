@@ -93,7 +93,9 @@ and what they add is summed. The result is limited to the [range](#ranges) of th
 parameter of type `f32`; the value of a signal is the one at the start of the block. It needs a
 [derived range](#derived-ranges) with both ends, since `low` and `high` stand for them. The mapping follows the range,
 not the values that happen to be played: a source of 0 to 20000 that stays near 440 moves little between `low` and
-`high`. Only `f32` parameter inputs of modules can be modulated.
+`high`. A [parameter](#parameters) gives its port its whole range, not only the value it starts at, so `low` and `high`
+also stay the ends of what a source adds when a knob upstream of it is turned. Only `f32` parameter inputs of modules
+can be modulated.
 
 ### Defaults
 
@@ -106,8 +108,10 @@ as written.
 
 ### Parameters
 
-Each entry of `parameters` exposes the value of one port to the host of a plugin. Built instruments do not have them
-yet: the compiler only checks the section.
+Each entry of `parameters` makes the value of one port settable while the instrument plays. A parameter takes the place
+of the port's value in `defaults`: it is the value the port has without modulation, and modulations are added to it.
+Built instruments and [`live`](live.md) read it at the start of every block. Plugins don't show parameters to their
+host yet.
 
 | Field   | Required | Meaning                                                                                            |
 |---------|----------|----------------------------------------------------------------------------------------------------|
@@ -175,6 +179,7 @@ From the ranges of the units, the analysis derives which values can arrive at ea
 | Output of a merge with `average`                    | those of its input                                                    |
 | Output of a merge with `sum`                        | those of its input times the lanes of its region                      |
 | Input with a cable                                  | those of the source                                                   |
+| Input without a cable, exposed as a parameter       | the `range` of the parameter; unknown for a switch                    |
 | Input without a cable                               | the one value in `defaults`, else the default of the unit             |
 | Modulated input                                     | the start value plus `low` to `high` of every modulation, limited     |
 

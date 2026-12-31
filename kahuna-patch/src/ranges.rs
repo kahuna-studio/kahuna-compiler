@@ -10,6 +10,7 @@ use crate::analysis::{interface_ports, AnalyzedNode, Behavior, BufferRef, Consta
 use crate::catalog::{CallStyle, ValueRange};
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::operator_ranges::operator_range;
+use crate::parameters::{AnalyzedParameter, ParameterValues};
 use crate::patch_graph::InterfaceKind;
 
 /// The values that can arrive at the ports of a patch, by port: `filter_0.cutoff`, and `mult_0.in[1]` for one
@@ -20,13 +21,14 @@ pub struct PortRanges {
   pub outputs: BTreeMap<String, ValueRange>,
 }
 
-/// The ranges of all ports of `nodes`, which are in the order they run.
-pub fn derive_ranges(nodes: &[AnalyzedNode]) -> PortRanges {
+/// The ranges of all ports of `nodes`, which are in the order they run. An input that starts from one of
+/// `parameters` takes any value of its range.
+pub fn derive_ranges(nodes: &[AnalyzedNode], parameters: &[AnalyzedParameter]) -> PortRanges {
   let region_lanes = region_lanes(nodes);
   let mut ranges = PortRanges::default();
   for node in nodes {
     for input in &node.inputs {
-      ranges.inputs.extend(input_ranges(&node.id, input, &ranges.outputs));
+      ranges.inputs.extend(input_ranges(&node.id, input, parameters, &ranges.outputs));
     }
     let outputs = output_ranges(node, &region_lanes, &ranges);
     ranges.outputs.extend(outputs);
@@ -100,7 +102,12 @@ fn input_keys(node_id: &str, input: &ResolvedInput) -> Vec<String> {
   if indexed.is_empty() { vec![port] } else { indexed }
 }
 
-fn input_ranges(node_id: &str, input: &ResolvedInput, outputs: &BTreeMap<String, ValueRange>) -> Vec<(String, ValueRange)> {
+fn input_ranges(
+  node_id: &str,
+  input: &ResolvedInput,
+  parameters: &[AnalyzedParameter],
+  outputs: &BTreeMap<String, ValueRange>,
+) -> Vec<(String, ValueRange)> {
   let port = format!("{node_id}.{}", input.port.name);
   if input.connections.iter().any(|connection| connection.index.is_some()) {
     return input
@@ -115,7 +122,10 @@ fn input_ranges(node_id: &str, input: &ResolvedInput, outputs: &BTreeMap<String,
 
   let start = match input.connections.first() {
     Some(connection) => source_range(&connection.source, outputs),
-    None => default_range(input),
+    None => match input.parameter {
+      Some(index) => parameter_range(&parameters[index]),
+      None => default_range(input),
+    },
   };
   let range = if input.modulations.is_empty() { start } else { Some(modulated_range(start, input)) };
   range.filter(|range| range.0 != [None, None]).map(|range| (port, rounded(range))).into_iter().collect()
@@ -184,6 +194,14 @@ fn merged_range(
       let lanes = *region_lanes.get(source.domain.innermost_region()?)?;
       Some(rounded(scale(range, lanes as f64)))
     }
+  }
+}
+
+/// The values a host can give a number; a switch has none.
+fn parameter_range(parameter: &AnalyzedParameter) -> Option<ValueRange> {
+  match parameter.values {
+    ParameterValues::Number { range, .. } => Some(ValueRange(range.map(|side| Some(shortest(side))))),
+    ParameterValues::Toggle { .. } => None,
   }
 }
 

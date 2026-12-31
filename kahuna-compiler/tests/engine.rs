@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex};
 use kahuna_compiler::pipeline::{generate_instrument_crate, load_instrument, LoadedInstrument};
 use kahuna_core::dynamic::UnitRegistry;
 use kahuna_core::io_nodes::{AudioInputNode, AudioOutputNode, IoNodeFactory, MidiInputNode, MidiOutputNode};
+use kahuna_core::parameters::{ParameterDescriptor, ParameterValue, PatchParameters};
 use kahuna_core::patch::KahunaPatch;
 use kahuna_core::{MidiEvent, ModuleEnv};
 use kahuna_engine::{Editor, Engine, MAX_PENDING_UPDATES};
@@ -36,34 +37,73 @@ const ENV: ModuleEnv = ModuleEnv { sample_rate: 48_000, max_buffer_size: 256 };
 const BACKEND_VARIABLE: &str = "KAHUNA_TEST_BACKEND";
 const OUTPUT_VARIABLE: &str = "KAHUNA_TEST_OUTPUT";
 
-type BuildGenerated = fn(&dyn IoNodeFactory) -> Box<dyn KahunaPatch>;
+/// A compiled fixture: the patch, its parameters and what is known about them.
+type BuildGenerated = fn(&dyn IoNodeFactory) -> Generated;
+
+struct Generated {
+    patch: Box<dyn KahunaPatch>,
+    parameters: PatchParameters,
+    descriptors: &'static [ParameterDescriptor],
+}
+
+fn golden_synth_patch(factory: &dyn IoNodeFactory) -> Generated {
+    let (patch, parameters) = golden_synth::Patch::new(ENV.sample_rate, ENV.max_buffer_size, factory);
+    Generated { patch: Box::new(patch), parameters, descriptors: golden_synth::PARAMETERS }
+}
+
+fn engine_features_patch(factory: &dyn IoNodeFactory) -> Generated {
+    let (patch, parameters) = engine_features::Patch::new(ENV.sample_rate, ENV.max_buffer_size, factory);
+    Generated { patch: Box::new(patch), parameters, descriptors: engine_features::PARAMETERS }
+}
 
 #[test]
 fn the_engine_plays_the_golden_synth_like_the_generated_code() {
-    assert_same_samples("the_engine_plays_the_golden_synth_like_the_generated_code", "golden-synth", |factory| {
-        Box::new(golden_synth::Patch::new(ENV.sample_rate, ENV.max_buffer_size, factory))
-    });
+    assert_same_samples("the_engine_plays_the_golden_synth_like_the_generated_code", "golden-synth", golden_synth_patch);
 }
 
 #[test]
 fn the_engine_plays_every_kind_of_node_like_the_generated_code() {
-    assert_same_samples("the_engine_plays_every_kind_of_node_like_the_generated_code", "engine-features", |factory| {
-        Box::new(engine_features::Patch::new(ENV.sample_rate, ENV.max_buffer_size, factory))
-    });
+    assert_same_samples("the_engine_plays_every_kind_of_node_like_the_generated_code", "engine-features", engine_features_patch);
 }
 
 #[test]
 fn a_change_of_an_unrelated_node_does_not_change_the_golden_synth() {
-    assert_same_samples_while_editing("a_change_of_an_unrelated_node_does_not_change_the_golden_synth", "golden-synth", |factory| {
-        Box::new(golden_synth::Patch::new(ENV.sample_rate, ENV.max_buffer_size, factory))
-    });
+    assert_same_samples_while_editing("a_change_of_an_unrelated_node_does_not_change_the_golden_synth", "golden-synth", golden_synth_patch);
 }
 
 #[test]
 fn a_change_of_an_unrelated_node_does_not_change_any_kind_of_node() {
-    assert_same_samples_while_editing("a_change_of_an_unrelated_node_does_not_change_any_kind_of_node", "engine-features", |factory| {
-        Box::new(engine_features::Patch::new(ENV.sample_rate, ENV.max_buffer_size, factory))
-    });
+    assert_same_samples_while_editing("a_change_of_an_unrelated_node_does_not_change_any_kind_of_node", "engine-features", engine_features_patch);
+}
+
+#[test]
+fn a_parameter_is_heard_from_the_next_block_on() {
+    let devices = Devices::default();
+    let (mut engine, editor) = editable_engine("engine-features", &devices);
+    // without notes only the noise sounds, which is clamped to 'clamp_high'
+    let highest_sample = |engine: &mut Engine| {
+        devices.audio.lock().unwrap().clear();
+        engine.process(256);
+        devices.audio.lock().unwrap().iter().copied().fold(f32::MIN, f32::max)
+    };
+    let before = highest_sample(&mut engine);
+
+    editor.set_parameter("clamp_high", ParameterValue::Number(0.0)).unwrap();
+
+    assert!(before > 0.0);
+    assert_eq!(highest_sample(&mut engine), 0.0);
+}
+
+#[test]
+fn a_parameter_the_patch_does_not_have_is_reported() {
+    let devices = Devices::default();
+    let (_engine, editor) = editable_engine("golden-synth", &devices);
+
+    let unknown = editor.set_parameter("cutoff", ParameterValue::Number(1.0)).unwrap_err();
+    let wrong_kind = editor.set_parameter("release", ParameterValue::Toggle(true)).unwrap_err();
+
+    assert!(unknown.to_string().contains("no parameter 'cutoff'"), "{unknown}");
+    assert!(wrong_kind.to_string().contains("'release' cannot be set"), "{wrong_kind}");
 }
 
 #[test]
@@ -216,9 +256,22 @@ fn render_in_own_process(test: &str, backend: &str) -> Vec<f32> {
 fn render(backend: &str, instrument: &str, build_generated: BuildGenerated) -> Vec<f32> {
     let devices = Devices::default();
     let mut editor = None;
-    let mut patch = match backend {
-        "generated" => build_generated(&devices),
-        "engine" => Box::new(build_engine(&load(&instrument_dir(instrument), "engine"), &unit_registry(), &devices).unwrap()),
+    // Built for the engines too, for its descriptors: the noise seeds must not move, so only this one
+    // is created before the patch that plays.
+    let descriptors = parameter_ids(instrument);
+    let mut parameters = PatchParameters::default();
+    let mut patch: Box<dyn KahunaPatch> = match backend {
+        "generated" => {
+            let generated = build_generated(&devices);
+            parameters = generated.parameters;
+            assert!(generated.descriptors.iter().map(|descriptor| descriptor.id).eq(descriptors.iter()));
+            generated.patch
+        }
+        "engine" => {
+            let engine = build_engine(&load(&instrument_dir(instrument), "engine"), &unit_registry(), &devices).unwrap();
+            parameters = engine.parameters();
+            Box::new(engine)
+        }
         "edited-engine" => {
             let (engine, engine_editor) = editable_engine(instrument, &devices);
             let patches = [patch_of(instrument, with_an_unrelated_node), patch_of(instrument, str::to_string)];
@@ -234,11 +287,36 @@ fn render(backend: &str, instrument: &str, build_generated: BuildGenerated) -> V
                 editor.update(&patches[(block / 7) % 2]).unwrap();
             }
         }
+        for (index, value) in turns_of_block(block) {
+            let Some(id) = descriptors.get(index) else { continue };
+            match &editor {
+                Some((editor, _)) => editor.set_parameter(id, value).unwrap(),
+                None => assert!(parameters.set(index, value), "parameter '{id}' cannot be set to {value:?}"),
+            }
+        }
         devices.midi.lock().unwrap().extend(events_of_block(block));
         patch.process([256, 256, 17, 256, 1, 100][block % 6]);
     }
 
     std::mem::take(&mut *devices.audio.lock().unwrap())
+}
+
+/// The knobs that are turned before a block, by the index of the parameter.
+fn turns_of_block(block: usize) -> Vec<(usize, ParameterValue)> {
+    let number = ParameterValue::Number;
+    match block {
+        30 => vec![(0, number(1.5))],
+        100 => vec![(1, number(6.0))],
+        110 => vec![(2, number(1.0))],
+        150 => vec![(3, ParameterValue::Toggle(false))],
+        200 => vec![(4, number(0.4))],
+        260 => vec![(0, number(4000.0))],
+        _ => vec![],
+    }
+}
+
+fn parameter_ids(instrument: &str) -> Vec<String> {
+    patch_of(instrument, str::to_string).parameters.into_iter().map(|parameter| parameter.id).collect()
 }
 
 fn events_of_block(block: usize) -> Vec<MidiEvent> {

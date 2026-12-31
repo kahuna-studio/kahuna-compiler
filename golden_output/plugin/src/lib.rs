@@ -15,7 +15,7 @@ impl Instrument for PluginInstrument {
   type Patch = Patch;
 
   fn build_patch(sample_rate: u32, max_buffer_size: usize, factory: &dyn IoNodeFactory) -> Patch {
-    Patch::new(sample_rate, max_buffer_size, factory)
+    Patch::new(sample_rate, max_buffer_size, factory).0
   }
 }
 
