@@ -330,7 +330,7 @@ fn a_parameter_that_cannot_work_is_an_error() {
     (exposing("ghost_0.frequency"), UnknownNode, "does not exist"),
     (exposing("sine_0.pitch"), UnknownPort, "has no input port"),
     (exposing("audio_out_0.left"), InvalidParameter, "cannot expose"),
-    (exposing("sine_0.frequency[0]"), InvalidParameter, "not to one of its connections"),
+    (exposing("sine_0.frequency[0]"), InvalidParameter, "is not indexed"),
   ];
 
   for (parameters, code, message) in cases {

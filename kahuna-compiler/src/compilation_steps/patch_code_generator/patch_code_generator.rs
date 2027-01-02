@@ -1,4 +1,4 @@
-use kahuna_patch::analysis::{Modulation, rust_name, AnalyzedNode, AnalyzedPatch, Behavior, BufferRef, Connection, Constant, Domain, MergeMode, ResolvedInput};
+use kahuna_patch::analysis::{Operand, Modulation, rust_name, AnalyzedNode, AnalyzedPatch, Behavior, BufferRef, Connection, Constant, Domain, MergeMode, ResolvedInput};
 use kahuna_patch::catalog::{Arity, CallStyle, UnitSpec, ValueKind};
 use kahuna_patch::parameters::{AnalyzedParameter, ParameterValues};
 use eyre::{bail, ensure, eyre, Result, WrapErr};
@@ -338,7 +338,9 @@ fn emit_process(patch: &AnalyzedPatch) -> Result<TokenStream> {
 /// The indices of the parameters an input starts from, in the order of the patch.
 fn bound_parameters(patch: &AnalyzedPatch) -> impl Iterator<Item = usize> {
   (0..patch.parameters.len()).filter(|index| {
-    patch.nodes.iter().flat_map(|node| &node.inputs).any(|input| input.parameter == Some(*index))
+    patch.nodes.iter().flat_map(|node| &node.inputs).any(|input| {
+      input.parameter == Some(*index) || input.values.iter().any(|value| value.parameter == Some(*index))
+    })
   })
 }
 
@@ -598,13 +600,17 @@ fn emit_value_operator(node: &AnalyzedNode, spec: &UnitSpec, fold: bool) -> Resu
 
   let mut arguments = Vec::new();
   for input in &node.inputs {
-    if input.connections.is_empty() {
+    if input.port.arity == Arity::Variadic {
+      arguments.extend(input.operands().into_iter().map(|operand| match operand {
+        Operand::Cable(connection) => operator_argument(&connection.source, &node.run_domain, per_sample),
+        Operand::Value(value) => parameter_or_constant(value.parameter, value.value),
+      }));
+    } else if let Some(connection) = input.connections.first() {
+      arguments.push(operator_argument(&connection.source, &node.run_domain, per_sample));
+    } else {
       let value = unconnected_value(input)
         .ok_or_else(|| eyre!("input '{}.{}' is not connected and has no default", node.id, input.port.name))?;
       arguments.push(value);
-    }
-    for connection in &input.connections {
-      arguments.push(operator_argument(&connection.source, &node.run_domain, per_sample));
     }
   }
 
@@ -666,13 +672,7 @@ fn emit_region_call(node: &AnalyzedNode) -> Result<TokenStream> {
   let inputs = node
     .inputs
     .iter()
-    .map(|input| {
-      let connection = input
-        .connections
-        .first()
-        .ok_or_else(|| eyre!("input '{}.{}' is not connected", node.id, input.port.name))?;
-      Ok(read_expression(&connection.source, &node.run_domain))
-    })
+    .map(|input| value_argument(node, input))
     .collect::<Result<Vec<_>>>()?;
   let lane_outputs = node.outputs.iter().map(|output| lane_outputs_of_region(node, output));
 
@@ -695,9 +695,19 @@ fn lane_outputs_of_region(node: &AnalyzedNode, output: &BufferRef) -> TokenStrea
 }
 
 fn converter_arguments(node: &AnalyzedNode) -> Result<TokenStream> {
-  let input = read_expression(&only_connection(node)?.source, &node.run_domain);
+  let input = node.inputs.first().ok_or_else(|| eyre!("node '{}' has no input port", node.id))?;
+  let input = value_argument(node, input)?;
   let output = write_expression(only_output(node)?);
   Ok(quote!(#input, #output))
+}
+
+/// The input of a converter or region: its cable, else its parameter or default.
+fn value_argument(node: &AnalyzedNode, input: &ResolvedInput) -> Result<TokenStream> {
+  match input.connections.first() {
+    Some(connection) => Ok(read_expression(&connection.source, &node.run_domain)),
+    None => unconnected_value(input)
+      .ok_or_else(|| eyre!("input '{}.{}' is not connected and has no default", node.id, input.port.name)),
+  }
 }
 
 fn module_arguments(node: &AnalyzedNode, type_path: &str) -> Result<TokenStream> {
@@ -776,6 +786,16 @@ fn unconnected_value(input: &ResolvedInput) -> Option<TokenStream> {
       Some(quote!(#variable))
     }
     None => input.default.map(constant_expression),
+  }
+}
+
+fn parameter_or_constant(parameter: Option<usize>, constant: Constant) -> TokenStream {
+  match parameter {
+    Some(index) => {
+      let variable = parameter_ident(index);
+      quote!(#variable)
+    }
+    None => constant_expression(constant),
   }
 }
 
@@ -937,7 +957,7 @@ mod tests {
   use kahuna_patch::catalog::UnitCatalog;
   use crate::compilation_steps::library_resolver::library_resolver::test_support::std_catalog;
   use kahuna_patch::catalog::{PortSpec, StaticCatalog, ValueType};
-  use kahuna_patch::patch_graph::PatchGraph;
+  use kahuna_patch::patch_graph::{DefaultValue, PatchGraph};
 
   const SINE_PATCH: &str = r#"
 {
@@ -1449,11 +1469,18 @@ mod tests {
   }
 
   #[test]
-  fn rejects_a_default_for_a_port_of_another_node_than_a_module_or_operator() {
-    for key in ["freq_conv_0.midi_events", "audio_out_0.left", "merge_0.in", "poly_0.midi_events"] {
+  fn rejects_a_default_for_an_event_input_or_a_node_that_is_not_a_unit() {
+    let cases = [
+      ("freq_conv_0.midi_events", "only parameters have defaults"),
+      ("poly_0.midi_events", "only parameters have defaults"),
+      ("audio_out_0.left", "cannot have defaults"),
+      ("merge_0.in", "cannot have defaults"),
+    ];
+
+    for (key, message) in cases {
       let json = with_defaults(SINE_PATCH, &format!("\"{key}\": 1"));
 
-      assert!(error_of(&json).contains("cannot have defaults"), "{key}: {}", error_of(&json));
+      assert!(error_of(&json).contains(message), "{key}: {}", error_of(&json));
     }
   }
 
@@ -1470,14 +1497,31 @@ mod tests {
   fn rejects_a_default_for_an_input_with_several_connections() {
     let json = with_defaults(SINE_PATCH, "\"mult_0.in\": 1");
 
-    assert!(error_of(&json).contains("default for 'mult_0.in' is not possible: the port takes several connections"), "{}", error_of(&json));
+    assert!(error_of(&json).contains("the port takes several connections, name one like 'mult_0.in[0]'"), "{}", error_of(&json));
   }
 
   #[test]
-  fn rejects_a_default_for_a_connection_of_a_port() {
-    let json = with_defaults(SINE_PATCH, "\"mult_0.in[0]\": 1");
+  fn a_value_at_the_next_index_is_another_operand_of_a_variadic_input() {
+    let json = with_defaults(SINE_PATCH, "\"mult_0.in[2]\": 0.25");
+    let graph: PatchGraph = json.parse().unwrap();
 
-    assert!(error_of(&json).contains("a default belongs to a port, not to one of its connections"), "{}", error_of(&json));
+    let source = generate_patch_source(&graph, std_catalog()).unwrap();
+
+    assert!(contains_code(&source, "0.25f32"));
+  }
+
+  #[test]
+  fn rejects_a_value_that_leaves_a_gap_in_the_indices() {
+    let json = with_defaults(SINE_PATCH, "\"mult_0.in[3]\": 1");
+
+    assert!(error_of(&json).contains("indices of 'mult_0.in' must be contiguous"), "{}", error_of(&json));
+  }
+
+  #[test]
+  fn rejects_an_index_for_an_input_with_one_connection() {
+    let json = with_defaults(SINE_PATCH, "\"adsr_0.release[0]\": 1");
+
+    assert!(error_of(&json).contains("input 'adsr_0.release' is not indexed"), "{}", error_of(&json));
   }
 
   fn with_edges(patch: &str, edges: &str) -> String {
@@ -1748,6 +1792,17 @@ mod tests {
     assert!(contains_code(&source, "convert_0__out: lib::ToColorOutValue"), "{source}");
     assert!(contains_code(&source, "convert_0__out: Default::default()"), "{source}");
     assert!(contains_code(&source, "Inputs::new(Some(self.state.convert_0__out))"), "{source}");
+  }
+
+  #[test]
+  fn a_parameter_input_of_a_converter_takes_a_value_instead_of_a_cable() {
+    let mut graph = custom_type_patch("lib/to-color");
+    graph.edges.retain(|edge| edge.to.node != "convert_0");
+    graph.defaults.insert("convert_0.input".to_string(), DefaultValue::Number(3.into()));
+
+    let source = generate_patch_source(&graph, &custom_type_catalog()).unwrap();
+
+    assert!(contains_code(&source, "process(3f32, &mut self.state.convert_0__out)"), "{source}");
   }
 
   #[test]

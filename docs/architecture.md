@@ -316,14 +316,14 @@ oscillator's frequency.
 
 **A patch gives unconnected inputs their values.** The top level of `patch.json` can have a `defaults` section next
 to `nodes` and `edges`: `"defaults": { "tremolo_lfo_0.frequency": 3.0, "amp_env_0.release": 1.5 }`. A key is a port
-like in an edge (without an index), a value a number or `true` or `false`. For an input without a connection the
+like in an edge (with an index for an input that takes several connections, and only then), a value a number or `true` or `false`. For an input without a connection the
 generated code uses, in this order: the value in `defaults`, the default of the unit, and for a module the module's own
 resolution (`None` for an optional input). A value stands in for the connection of a required input too, so an
 oscillator needs no cable for a fixed frequency. A connection to the port wins; the value stays in the file and
-applies again when the cable is removed. Only `Parameter` inputs of modules and the inputs of value operators have
-defaults, with the value type `f32` (a number) or `bool`; an input with several connections, a signal input, an
-event input, any input of a converter, a region or an interface, a port or node that does not exist and a value of
-the wrong type are errors that name the key. A number outside the `range`
+applies again when the cable is removed. The `Parameter` inputs of all units and the inputs of value operators have
+defaults, with the value type `f32` (a number) or `bool`; a signal input, an event input, any input of a merge or an
+interface, a port or node that does not exist and a value of the wrong type are errors that name the key. A signal
+input carries audio, where a constant would only be a DC offset. A number outside the `range`
 of its port is a warning, not an error. The section has the shape that a preset of the same ports needs later, and the
 values are what automation overrides at run time.
 

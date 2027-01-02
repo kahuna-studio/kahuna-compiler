@@ -84,6 +84,7 @@ mod tests {
             name: id.to_string(),
             node: "node".to_string(),
             port: id.to_string(),
+            index: None,
             values: ParameterValues::Number { default, range: [0.0, 1000.0], skew: 1.0, unit: None },
         }
     }

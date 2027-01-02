@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::Serialize;
 
-use crate::analysis::{interface_ports, AnalyzedNode, Behavior, BufferRef, Constant, MergeMode, ResolvedInput};
-use crate::catalog::{CallStyle, ValueRange};
+use crate::analysis::{Operand, interface_ports, AnalyzedNode, Behavior, BufferRef, Constant, MergeMode, ResolvedInput};
+use crate::catalog::{Arity, CallStyle, ValueRange};
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::operator_ranges::operator_range;
 use crate::parameters::{AnalyzedParameter, ParameterValues};
@@ -109,13 +109,22 @@ fn input_ranges(
   outputs: &BTreeMap<String, ValueRange>,
 ) -> Vec<(String, ValueRange)> {
   let port = format!("{node_id}.{}", input.port.name);
-  if input.connections.iter().any(|connection| connection.index.is_some()) {
+  if input.port.arity == Arity::Variadic {
     return input
-      .connections
-      .iter()
-      .filter_map(|connection| {
-        let range = source_range(&connection.source, outputs)?;
-        Some((format!("{port}[{}]", connection.index?), range))
+      .operands()
+      .into_iter()
+      .filter_map(|operand| {
+        let (index, range) = match operand {
+          Operand::Cable(connection) => (connection.index?, source_range(&connection.source, outputs)),
+          Operand::Value(value) => {
+            let range = match value.parameter {
+              Some(index) => parameter_range(&parameters[index]),
+              None => constant_range(value.value),
+            };
+            (value.index, range)
+          }
+        };
+        Some((format!("{port}[{index}]"), range?))
       })
       .collect();
   }
@@ -207,7 +216,11 @@ fn parameter_range(parameter: &AnalyzedParameter) -> Option<ValueRange> {
 
 /// The single value of an input without a cable: from the patch, else from the unit.
 fn default_range(input: &ResolvedInput) -> Option<ValueRange> {
-  let Constant::Number(value) = input.default.or(input.port.unit_default)? else { return None };
+  constant_range(input.default.or(input.port.unit_default)?)
+}
+
+fn constant_range(constant: Constant) -> Option<ValueRange> {
+  let Constant::Number(value) = constant else { return None };
   let value = shortest(value);
   Some(ValueRange([Some(value), Some(value)]))
 }

@@ -8,7 +8,7 @@ use kahuna_core::dynamic::{Call, Combine, DynamicUnit, Source, UnitDescription, 
 use kahuna_core::io_nodes::IoNodeFactory;
 use kahuna_core::parameters::{ParameterValue, PatchParameters};
 use kahuna_core::{MidiEvent, ModuleEnv, PortDirection, PortSpecification, StreamKind, ValueType};
-use kahuna_patch::analysis::{AnalyzedNode, AnalyzedPatch, Behavior, BufferRef, Constant, Domain, MergeMode, ResolvedInput};
+use kahuna_patch::analysis::{Operand, AnalyzedNode, AnalyzedPatch, Behavior, BufferRef, Constant, Domain, MergeMode, ResolvedInput};
 use kahuna_patch::catalog::{Arity, CallStyle, ValueKind};
 
 use crate::layout::{Layout, NodeKey, NodeSlots, Role};
@@ -344,12 +344,22 @@ impl<'a> Planner<'a> {
                 self.ensure_type(wire, port.value_type, port.kind, port.name)?;
             }
 
-            if !input.modulations.is_empty() {
+            if input.port.arity == Arity::Variadic {
+                for operand in input.operands() {
+                    feeds.push(match operand {
+                        Operand::Cable(connection) => Feed::Output(&connection.source),
+                        Operand::Value(value) => Feed::Value(self.add_value(Some(value.value), value.parameter, port)?.ok_or_else(
+                            || eyre!("input '{}' has no value", port.name),
+                        )?),
+                    });
+                }
+            } else if !input.modulations.is_empty() {
                 feeds.push(self.add_modulated_feed(node, input, port)?);
-            } else if !input.connections.is_empty() {
-                feeds.extend(input.connections.iter().map(|connection| Feed::Output(&connection.source)));
+            } else if let Some(connection) = input.connections.first() {
+                feeds.push(Feed::Output(&connection.source));
             } else {
-                feeds.push(self.add_value(input, port)?.map_or(Feed::Unconnected, Feed::Value));
+                let value = self.add_value(input.default, input.parameter, port)?;
+                feeds.push(value.map_or(Feed::Unconnected, Feed::Value));
             }
         }
         Ok(feeds)
@@ -363,7 +373,7 @@ impl<'a> Planner<'a> {
         );
         let start = match input.connections.first() {
             Some(connection) => Feed::Output(&connection.source),
-            None => match self.add_value(input, port)? {
+            None => match self.add_value(input.default, input.parameter, port)? {
                 Some(wire) => Feed::Value(wire),
                 None => bail!("input '{}' is modulated but has no value to start from", port.name),
             },
@@ -424,18 +434,19 @@ impl<'a> Planner<'a> {
         Ok(Source { wire, lane: lane / (run_lanes / self.lane_count(&buffer.domain)) })
     }
 
-    /// The wire of an input without a cable: of its parameter, else of its default, else none.
-    fn add_value(&mut self, input: &ResolvedInput, port: &InputPort) -> Result<Option<usize>> {
-        let constant = match input.parameter {
+    /// The wire of an input, or of one of its indices, without a cable: of its parameter, else of its
+    /// default, else none.
+    fn add_value(&mut self, default: Option<Constant>, parameter: Option<usize>, port: &InputPort) -> Result<Option<usize>> {
+        let constant = match parameter {
             Some(index) => Some(match self.parameters.value(index) {
                 ParameterValue::Number(number) => Constant::Number(number),
                 ParameterValue::Toggle(flag) => Constant::Bool(flag),
             }),
-            None => input.default,
+            None => default,
         };
         let Some(constant) = constant else { return Ok(None) };
         let wire = self.add_constant(constant, port)?;
-        if let Some(index) = input.parameter {
+        if let Some(index) = parameter {
             self.parameter_wires.push(ParameterWire { wire, index });
         }
         Ok(Some(wire))

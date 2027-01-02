@@ -101,8 +101,10 @@ can be modulated.
 
 `"defaults": { "<port>": <number or boolean> }` gives an input without a connection a value. It replaces the default
 of the unit, and it stands in for the cable of a required input. A connection to the port wins over the value, which
-stays in the file. A number is for ports of type `f32`, `true` or `false` for `bool`. Only parameter inputs of modules
-and the inputs of value operators have defaults. A number outside the [range](#ranges) of
+stays in the file. A number is for ports of type `f32`, `true` or `false` for `bool`. Every parameter input of a unit
+(module, converter or region) and every input of a value operator can have one; event and signal inputs, merges and
+interfaces cannot. An input that takes several connections has a value per index, like `"mult_0.in[1]": 0.5`, which is
+an operand like a cable: the indices of both together count from 0 without gaps. A number outside the [range](#ranges) of
 its port is a [warning](#diagnostics), also while a connection wins over it: the patch compiles and plays with the value
 as written.
 
@@ -117,7 +119,7 @@ for automation, and the host saves their values with its project.
 |---------|----------|----------------------------------------------------------------------------------------------------|
 | `id`    | yes      | What saved host projects refer to the parameter by, like `filter_cutoff`: `^[a-z][a-z0-9_]*$`.     |
 | `name`  | yes      | What the host shows.                                                                               |
-| `port`  | yes      | The port, `node.port`: one that can have a value in [`defaults`](#defaults). One parameter each.   |
+| `port`  | yes      | The port, `node.port` or `node.port[index]`: one that can have a value in [`defaults`](#defaults). |
 | `range` | no       | `[low, high]` of a number. Required if the [range](#ranges) of the port does not have both ends.   |
 | `unit`  | no       | What a number is measured in, e.g. `Hz`.                                                           |
 | `skew`  | no       | Above 0, by default 1. At `position` (0 to 1) of the knob the value is `low + (high - low) * position^(1 / skew)`; below 1 gives the low end more of the knob. |
@@ -202,8 +204,8 @@ which e.g. a pitch ratio times a frequency never gets near. A modulated input ca
 | The units exist in the libraries of the instrument and have the kind of the node.                                                                                                                                                                         | `uses unknown unit`, `has the wrong kind for unit`                                                        |
 | The edges form no cycle.                                                                                                                                                                                                                                  | `contains a cycle`                                                                                        |
 | A source fits the port: the same kind of stream (events, signal or parameter; a value operator takes signals and parameters) and the same value type (`Unipolar`, `Bipolar` and `Frequency` are `f32`).                                                                | `type mismatch`                                                                                           |
-| A required input has exactly one connection or a default. An optional input has at most one connection. An input that takes several connections has at least its minimum, indexed from 0 without gaps.                                                    | `needs exactly one connection`, `accepts at most one`, `needs at least`, `must be contiguous`             |
-| A default or a modulation only goes to a port that can take it: `f32` and `bool` parameters, not an input with several connections, a signal, an event or the input of a converter, a region, a merge or an interface. A modulated port needs a start value. A modulation needs `low`, `high` and a source with a range. | `default for`, `cannot be modulated`, `no value to start from`, `needs a number as`, `range is unknown` |
+| A required input has exactly one connection or a default. An optional input has at most one connection. An input that takes several connections has at least its minimum of cables and defaults, indexed from 0 without gaps.  | `needs exactly one connection`, `accepts at most one`, `needs at least`, `must be contiguous`             |
+| A default or a modulation only goes to a port that can take it: `f32` and `bool` parameter and operator inputs, not a signal, an event or the input of a merge or an interface. A modulated port needs a start value. A modulation needs `low`, `high` and a source with a range. | `default for`, `cannot be modulated`, `no value to start from`, `needs a number as`, `range is unknown` |
 | An interface is not inside a region. `lanes` is at least 1. A merge is inside a region and is fed by the lanes of that region.                                                                                                                            | `cannot be inside region`, `at least one lane`, `is outside of any region`, `needs input from the region` |
 | A node reads what is outside of all regions and the lanes of the regions it is in. What other lanes have produced reaches it only through a merge.                                                                                                        | `reads the lanes of region`, `route it through a merge`                                                   |
 | Events only merge with the mode `sum`.                                                                                                                                                                                                                    | `cannot be averaged`                                                                                      |

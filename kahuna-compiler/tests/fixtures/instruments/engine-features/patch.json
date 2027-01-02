@@ -92,7 +92,8 @@
     "filter_0.resonance": 0.5,
     "adsr_2.gate": true,
     "adsr_0.release": 0.05,
-    "adsr_2.attack": 0.02
+    "adsr_2.attack": 0.02,
+    "multiply_1.in[3]": 0.8
   },
 
   "parameters": [
@@ -100,6 +101,7 @@
     { "id": "detune", "name": "Detune", "port": "detune_0.scale", "range": [0, 8] },
     { "id": "release", "name": "Release", "port": "adsr_0.release", "range": [0, 2] },
     { "id": "drone", "name": "Drone", "port": "adsr_2.gate" },
-    { "id": "clamp_high", "name": "Clamp high", "port": "clamp_0.high", "range": [0, 0.5] }
+    { "id": "clamp_high", "name": "Clamp high", "port": "clamp_0.high", "range": [0, 0.5] },
+    { "id": "trim", "name": "Trim", "port": "multiply_1.in[3]", "range": [0, 1] }
   ]
 }

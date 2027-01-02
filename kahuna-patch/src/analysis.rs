@@ -110,6 +110,36 @@ pub struct ResolvedInput {
   /// Without a connection: the index in `AnalyzedPatch::parameters` of the parameter that takes the place
   /// of `default` when the patch runs.
   pub parameter: Option<usize>,
+  /// The inputs that take several connections only: the indices that have a value instead of a cable,
+  /// in the order of the indices.
+  pub values: Vec<IndexedValue>,
+}
+
+/// The value at one index of an input that takes several connections.
+#[derive(Debug, Clone, Copy)]
+pub struct IndexedValue {
+  pub index: usize,
+  pub value: Constant,
+  /// Like `ResolvedInput::parameter`.
+  pub parameter: Option<usize>,
+}
+
+/// What one operand of an input that takes several connections comes from.
+#[derive(Debug, Clone, Copy)]
+pub enum Operand<'a> {
+  Cable(&'a Connection),
+  Value(&'a IndexedValue),
+}
+
+impl ResolvedInput {
+  /// The cables and values of the input, in the order of their indices.
+  pub fn operands(&self) -> Vec<Operand<'_>> {
+    let cables = self.connections.iter().map(|connection| (connection.index, Operand::Cable(connection)));
+    let values = self.values.iter().map(|value| (Some(value.index), Operand::Value(value)));
+    let mut operands = cables.chain(values).collect::<Vec<_>>();
+    operands.sort_by_key(|(index, _)| *index);
+    operands.into_iter().map(|(_, operand)| operand).collect()
+  }
 }
 
 #[derive(Debug, Clone)]
@@ -475,7 +505,8 @@ fn averaged_events_error(node: &Node, sources: &[BufferRef]) -> Option<Diagnosti
 }
 
 /// The values the patch gives to input ports of the node: port name and value.
-type NodeDefaults<'a> = Vec<(String, &'a DefaultValue)>;
+/// Port name, index of the connection and value.
+type NodeDefaults<'a> = Vec<(String, Option<usize>, &'a DefaultValue)>;
 
 fn resolve_inputs(
   node_id: &str,
@@ -490,20 +521,21 @@ fn resolve_inputs(
     let message = format!("node '{node_id}' has no input port '{}'", edge.to.port);
     Diagnostic::new(DiagnosticCode::UnknownPort, message).at_port(node_id, &edge.to.port).at_edge(edge)
   }));
-  diagnostics.extend(defaults.iter().filter(|(name, _)| !is_port(name)).map(|(name, _)| {
+  diagnostics.extend(defaults.iter().filter(|(name, _, _)| !is_port(name)).map(|(name, _, _)| {
     let message = format!("node '{node_id}' has no input port '{name}', so it cannot have a default");
     Diagnostic::new(DiagnosticCode::UnknownPort, message).at_port(node_id, name)
   }));
   if !defaults.is_empty() && !defaults_allowed {
-    let message = format!("node '{node_id}' cannot have defaults: only modules and operators have inputs with defaults");
+    let message = format!("node '{node_id}' cannot have defaults: only units have inputs with defaults");
     diagnostics.push(Diagnostic::new(DiagnosticCode::InvalidDefault, message).at_node(node_id));
   }
 
   ports
     .iter()
     .map(|port| {
-      let value = defaults.iter().find(|(name, _)| *name == port.name).map(|(_, value)| *value);
-      resolve_input(node_id, port, wired, value.filter(|_| defaults_allowed), defaults_allowed, diagnostics)
+      let of_port = defaults.iter().filter(|(name, _, _)| *name == port.name && defaults_allowed);
+      let values = of_port.map(|(_, index, value)| (*index, *value)).collect::<Vec<_>>();
+      resolve_input(node_id, port, wired, &values, defaults_allowed, diagnostics)
     })
     .collect()
 }
@@ -512,16 +544,30 @@ fn resolve_input(
   node_id: &str,
   port: &PortSpec,
   wired: &[Wired],
-  patch_default: Option<&DefaultValue>,
+  patch_defaults: &[(Option<usize>, &DefaultValue)],
   defaults_allowed: bool,
   diagnostics: &mut Vec<Diagnostic>,
 ) -> ResolvedInput {
   let edges = wired.iter().filter(|(edge, _)| edge.to.port == port.name).collect::<Vec<_>>();
   // with an edge or a value that could not be read, the port is not known to be missing anything
   let has_unknown_source = edges.iter().any(|(_, source)| source.is_none());
-  let constant = patch_default.map(|value| constant_for(node_id, port, value));
-  let has_patch_default = constant.is_some();
-  let constant = constant.and_then(|constant| constant.map_err(|error| diagnostics.push(error)).ok());
+  // values that could not be used still count as given: they have their own error
+  let has_patch_default = !patch_defaults.is_empty();
+  let mut constant = None;
+  let mut values = Vec::new();
+  let mut value_indices = Vec::new();
+  for &(index, value) in patch_defaults {
+    let parsed = index_of_default(node_id, port, index).and_then(|index| Ok((index, constant_for(node_id, port, value)?)));
+    match parsed {
+      Ok((Some(index), value)) => {
+        value_indices.push(index);
+        values.push(IndexedValue { index, value, parameter: None });
+      }
+      Ok((None, value)) => constant = Some(value),
+      Err(error) => diagnostics.push(error),
+    }
+  }
+  values.sort_by_key(|value| value.index);
 
   let (modulating, feeding): (Vec<_>, Vec<_>) = edges.into_iter().partition(|(edge, _)| edge.is_modulation());
   let mut known = feeding
@@ -536,9 +582,10 @@ fn resolve_input(
   let connections = known.into_iter().map(|(_, connection)| connection).collect::<Vec<_>>();
   if !has_unknown_source {
     let can_have_default = defaults_allowed && matches!(port.kind, ValueKind::Parameter | ValueKind::Number);
-    diagnostics.extend(connection_error(node_id, port, &connections, has_patch_default, can_have_default));
+    diagnostics.extend(connection_error(node_id, port, &connections, &value_indices, has_patch_default, can_have_default));
   }
 
+  values.retain(|value| !connections.iter().any(|connection| connection.index == Some(value.index)));
   let has_start_value = !feeding.is_empty() || has_patch_default;
   let modulations = resolve_modulations(node_id, port, &modulating, has_start_value, defaults_allowed, diagnostics);
 
@@ -548,6 +595,20 @@ fn resolve_input(
     modulations,
     default: constant.or(port.default.map(Constant::Number)),
     parameter: None,
+    values,
+  }
+}
+
+/// A value belongs to one connection of an input that takes several, and to the port of any other.
+fn index_of_default(node_id: &str, port: &PortSpec, index: Option<usize>) -> Result<Option<usize>, Diagnostic> {
+  let target = format!("{node_id}.{}", port.name);
+  let error = |message: String| Diagnostic::new(DiagnosticCode::InvalidDefault, message).at_port(node_id, &port.name);
+  match (port.arity == Arity::Variadic, index) {
+    (true, None) => Err(error(format!(
+      "default for '{target}' is not possible: the port takes several connections, name one like '{target}[0]'"
+    ))),
+    (false, Some(_)) => Err(error(format!("default for '{target}' is not possible: input '{target}' is not indexed"))),
+    (_, index) => Ok(index),
   }
 }
 
@@ -624,8 +685,16 @@ fn bind_parameters(nodes: &mut [AnalyzedNode], parameters: &[AnalyzedParameter])
       .filter(|node| node.id == parameter.node)
       .flat_map(|node| node.inputs.iter_mut())
       .find(|input| input.port.name == parameter.port);
-    if let Some(input) = input.filter(|input| input.connections.is_empty()) {
-      input.parameter = Some(index);
+    let Some(input) = input else { continue };
+    match parameter.index {
+      // values at an index that a cable feeds are left out already
+      Some(at) => {
+        if let Some(value) = input.values.iter_mut().find(|value| value.index == at) {
+          value.parameter = Some(index);
+        }
+      }
+      None if input.connections.is_empty() => input.parameter = Some(index),
+      None => {}
     }
   }
 }
@@ -656,9 +725,9 @@ fn map_modulation_sources(nodes: &mut [AnalyzedNode], ranges: &PortRanges) -> Ve
   errors
 }
 
-/// Only modules and value operators take defaults: the inputs of the other nodes are events or lanes.
+/// The inputs of units take defaults; those of interfaces and merges carry what is wired to them.
 pub(crate) fn accepts_defaults(behavior: &Behavior) -> bool {
-  matches!(behavior, Behavior::Unit { spec } if matches!(spec.call_style, CallStyle::Module | CallStyle::ValueOperator { .. }))
+  matches!(behavior, Behavior::Unit { .. } | Behavior::Region { .. })
 }
 
 /// The value of a default for `port`: a number for an `f32` port, `true` or `false` for a `bool` port.
@@ -666,9 +735,6 @@ fn constant_for(node_id: &str, port: &PortSpec, value: &DefaultValue) -> Result<
   let target = format!("{node_id}.{}", port.name);
   let error = |message: String| Diagnostic::new(DiagnosticCode::InvalidDefault, message).at_port(node_id, &port.name);
 
-  if port.arity == Arity::Variadic {
-    return Err(error(format!("default for '{target}' is not possible: the port takes several connections")));
-  }
   if !matches!(port.kind, ValueKind::Parameter | ValueKind::Number) {
     let takes = describe(port.kind, &port.value_type);
     return Err(error(format!("default for '{target}' is not possible: the port takes {takes}, and only parameters have defaults")));
@@ -690,17 +756,18 @@ fn constant_for(node_id: &str, port: &PortSpec, value: &DefaultValue) -> Result<
 /// The values in the `defaults` of the patch that lie outside the range of their port, also those a
 /// connection wins over: they are in the file and apply as soon as the cable is gone.
 fn default_range_warnings(node_id: &str, ports: &[PortSpec], defaults: &NodeDefaults) -> Vec<Diagnostic> {
-  ports
+  defaults
     .iter()
-    .filter_map(|port| {
+    .filter_map(|(name, index, value)| {
+      let port = ports.iter().find(|port| port.name == *name)?;
       let range = port.range?;
-      let (_, value) = defaults.iter().find(|(name, _)| *name == port.name)?;
       let DefaultValue::Number(number) = value else { return None };
       if range.contains(number.as_f64()?) {
         return None;
       }
-      let message = format!("default '{node_id}.{}' is {number}, outside the range {range} of the port", port.name);
-      Some(Diagnostic::warning(DiagnosticCode::DefaultOutOfRange, message).at_port(node_id, &port.name))
+      let at = index.map_or(String::new(), |index| format!("[{index}]"));
+      let message = format!("default '{node_id}.{name}{at}' is {number}, outside the range {range} of the port");
+      Some(Diagnostic::warning(DiagnosticCode::DefaultOutOfRange, message).at_port(node_id, name))
     })
     .collect()
 }
@@ -712,7 +779,7 @@ fn defaults_of_node<'a>(graph: &'a PatchGraph, node_id: &str) -> NodeDefaults<'a
     .iter()
     .filter_map(|(key, value)| {
       let port = key.parse::<PortRef>().ok()?;
-      (port.node == node_id).then_some((port.port, value))
+      (port.node == node_id).then_some((port.port, port.index, value))
     })
     .collect()
 }
@@ -726,9 +793,6 @@ fn default_target_errors(graph: &PatchGraph, placed: &[PlacedNode]) -> Vec<Diagn
       let invalid = |message: String| Some(Diagnostic::new(DiagnosticCode::InvalidDefault, message));
       match key.parse::<PortRef>() {
         Err(error) => invalid(format!("invalid key '{key}' in defaults: {error}")),
-        Ok(port) if port.index.is_some() => invalid(format!(
-          "invalid key '{key}' in defaults: a default belongs to a port, not to one of its connections"
-        )),
         Ok(port) if !placed.iter().any(|node| node.node.id() == port.node) => {
           let message = format!("default '{key}' is for the node '{}', which does not exist", port.node);
           Some(Diagnostic::new(DiagnosticCode::UnknownNode, message).at_port(&port.node, &port.port))
@@ -777,11 +841,16 @@ fn connection_error(
   node_id: &str,
   port: &PortSpec,
   connections: &[Connection],
+  value_indices: &[usize],
   has_default: bool,
   can_have_default: bool,
 ) -> Option<Diagnostic> {
   let target = format!("{node_id}.{}", port.name);
   let found = connections.len();
+  // an index with a value counts like one with a cable, and an index with both counts once
+  let cable_indices = connections.iter().filter_map(|connection| connection.index).collect::<Vec<_>>();
+  let value_only = value_indices.iter().filter(|index| !cable_indices.contains(index)).count();
+  let operands = found + value_only;
   let error = |code, message: String| Some(Diagnostic::new(code, message).at_port(node_id, &port.name));
   let indexed = connections.iter().any(|connection| connection.index.is_some());
   let not_indexed = || error(DiagnosticCode::InvalidIndex, format!("input '{target}' is not indexed"));
@@ -796,22 +865,26 @@ fn connection_error(
       error(DiagnosticCode::TooManyConnections, format!("input '{target}' accepts at most one connection, found {found}"))
     }
     Arity::Required | Arity::Optional if indexed => not_indexed(),
-    Arity::Variadic if found < port.min_connections => error(
+    Arity::Variadic if operands < port.min_connections => error(
       DiagnosticCode::MissingConnection,
-      format!("input '{target}' needs at least {} connections, found {found}", port.min_connections),
+      format!("input '{target}' needs at least {} connections, found {operands}", port.min_connections),
     ),
-    Arity::Variadic => index_error(&target, connections)
+    Arity::Variadic => index_error(&target, connections, value_indices)
       .and_then(|message| error(DiagnosticCode::InvalidIndex, message)),
     _ => None,
   }
 }
 
-/// The indices of the connections of a variadic input, sorted, count from 0 without gaps.
-fn index_error(target: &str, connections: &[Connection]) -> Option<String> {
-  let Some(indices) = connections.iter().map(|connection| connection.index).collect::<Option<Vec<_>>>() else {
+/// The indices of a variadic input, of its cables and values together, count from 0 without gaps, and no
+/// two cables share one.
+fn index_error(target: &str, connections: &[Connection], value_indices: &[usize]) -> Option<String> {
+  let Some(mut indices) = connections.iter().map(|connection| connection.index).collect::<Option<Vec<_>>>() else {
     return Some(format!("every connection to '{target}' needs an index"));
   };
-  let contiguous = !indices.is_empty() && indices.iter().copied().eq(0..indices.len());
+  let value_only = value_indices.iter().filter(|index| !indices.contains(index)).copied().collect::<Vec<_>>();
+  indices.extend(value_only);
+  indices.sort_unstable();
+  let contiguous = indices.iter().copied().eq(0..indices.len());
   (!contiguous).then(|| format!("indices of '{target}' must be contiguous and start at 0, found {indices:?}"))
 }
 

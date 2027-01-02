@@ -56,6 +56,16 @@ pub const PARAMETERS: &[ParameterDescriptor] = &[
             unit: None,
         },
     },
+    ParameterDescriptor {
+        id: "trim",
+        name: "Trim",
+        kind: ParameterKind::Number {
+            default: 0.8f32,
+            range: [0f32, 1f32],
+            skew: 1f32,
+            unit: None,
+        },
+    },
 ];
 #[allow(non_snake_case)]
 pub struct PatchState {
@@ -270,6 +280,7 @@ impl KahunaPatch for Patch {
         let parameter_2 = self.parameters.number(2usize);
         let parameter_3 = self.parameters.toggle(3usize);
         let parameter_4 = self.parameters.number(4usize);
+        let parameter_5 = self.parameters.number(5usize);
         self.midi_in_0.process(&mut self.state.midi_in_0__midi_events);
         self.sine_lfo
             .process(
@@ -540,10 +551,13 @@ impl KahunaPatch for Patch {
             for frame in 0..frames {
                 out[frame] = kahuna_std::value_operators::arithmetic::multiply(
                     kahuna_std::value_operators::arithmetic::multiply(
-                        self.state.sine_0__out[frame],
-                        self.state.adsr_1__envelope[frame],
+                        kahuna_std::value_operators::arithmetic::multiply(
+                            self.state.sine_0__out[frame],
+                            self.state.adsr_1__envelope[frame],
+                        ),
+                        self.state.adsr_2__envelope[frame],
                     ),
-                    self.state.adsr_2__envelope[frame],
+                    parameter_5,
                 );
             }
         }

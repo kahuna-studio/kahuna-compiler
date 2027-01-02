@@ -215,7 +215,7 @@
           "type": "string"
         },
         "port": {
-          "pattern": "^[A-Za-z_][A-Za-z0-9_-]*\\.[A-Za-z_][A-Za-z0-9_]*$",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_-]*\\.[A-Za-z_][A-Za-z0-9_]*(\\[[0-9]+\\])?$",
           "type": "string"
         },
         "range": {
@@ -270,9 +270,9 @@
       "additionalProperties": {
         "$ref": "#/$defs/DefaultValue"
       },
-      "description": "The values of input ports that have no connection, by port: `\"adsr_0.release\": 1.5`. They replace\nthe default of the unit. A port without default, e.g. the frequency of an oscillator, needs no\nconnection when it has a value here. A connection to the port wins over its value.",
+      "description": "The values of input ports that have no connection, by port: `\"adsr_0.release\": 1.5`. They replace\nthe default of the unit. A port without default, e.g. the frequency of an oscillator, needs no\nconnection when it has a value here. A connection to the port wins over its value. An input that takes\nseveral connections has a value per index: `\"mult_0.in[1]\": 0.5`.",
       "propertyNames": {
-        "pattern": "^[A-Za-z_][A-Za-z0-9_-]*\\.[A-Za-z_][A-Za-z0-9_]*$"
+        "pattern": "^[A-Za-z_][A-Za-z0-9_-]*\\.[A-Za-z_][A-Za-z0-9_]*(\\[[0-9]+\\])?$"
       },
       "type": "object"
     },

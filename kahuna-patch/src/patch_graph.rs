@@ -27,17 +27,15 @@ pub struct PatchGraph {
     pub edges: Vec<Edge>,
     /// The values of input ports that have no connection, by port: `"adsr_0.release": 1.5`. They replace
     /// the default of the unit. A port without default, e.g. the frequency of an oscillator, needs no
-    /// connection when it has a value here. A connection to the port wins over its value.
+    /// connection when it has a value here. A connection to the port wins over its value. An input that takes
+    /// several connections has a value per index: `"mult_0.in[1]": 0.5`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    #[schemars(extend("propertyNames" = { "pattern": PORT_KEY_PATTERN }))]
+    #[schemars(extend("propertyNames" = { "pattern": PORT_REF_PATTERN }))]
     pub defaults: BTreeMap<String, DefaultValue>,
     /// The values a host can automate, in the order it lists them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parameters: Vec<Parameter>,
 }
-
-/// A node id, a dot and a port name, like `adsr_0.release`.
-const PORT_KEY_PATTERN: &str = r"^[A-Za-z_][A-Za-z0-9_-]*\.[A-Za-z_][A-Za-z0-9_]*$";
 
 /// A lowercase letter, then lowercase letters, digits and `_`.
 const PARAMETER_ID_PATTERN: &str = r"^[a-z][a-z0-9_]*$";
@@ -63,7 +61,7 @@ pub struct Parameter {
     /// What the host shows.
     #[schemars(length(min = 1))]
     pub name: String,
-    #[schemars(extend("pattern" = PORT_KEY_PATTERN))]
+    #[schemars(extend("pattern" = PORT_REF_PATTERN))]
     pub port: String,
     /// The smallest and the largest value of a number; the range of the port if left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]

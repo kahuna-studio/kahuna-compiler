@@ -16,6 +16,8 @@ pub struct AnalyzedParameter {
   pub name: String,
   pub node: String,
   pub port: String,
+  /// The connection of an input that takes several.
+  pub index: Option<usize>,
   pub values: ParameterValues,
 }
 
@@ -68,9 +70,26 @@ fn analyze_parameter(
     return Err(invalid(parameter, &target, "needs a name".to_string()));
   }
 
+  let is_variadic = input.port.arity == Arity::Variadic;
+  match target.index {
+    None if is_variadic => {
+      let problem = format!("is for an input that takes several connections: name one, like '{}[0]'", parameter.port);
+      return Err(invalid(parameter, &target, problem));
+    }
+    Some(_) if !is_variadic => return Err(invalid(parameter, &target, "is for an input that is not indexed".to_string())),
+    _ => {}
+  }
+
   // a default of the patch that could not be used has its own error
-  let default = input.default.or(input.port.unit_default);
-  if default.is_none() && graph.defaults.contains_key(&parameter.port) {
+  let default = match target.index {
+    Some(index) => input.values.iter().find(|value| value.index == index).map(|value| value.value),
+    None => input.default.or(input.port.unit_default),
+  };
+  let has_cable = match target.index {
+    Some(index) => input.connections.iter().any(|connection| connection.index == Some(index)),
+    None => !input.connections.is_empty(),
+  };
+  if default.is_none() && (graph.defaults.contains_key(&parameter.port) || (has_cable && is_variadic)) {
     return Ok(None);
   }
   let Some(default) = default else {
@@ -83,7 +102,7 @@ fn analyze_parameter(
   }
   .map_err(|problem| invalid(parameter, &target, problem))?;
 
-  if !input.connections.is_empty() {
+  if has_cable {
     let message = format!("parameter '{}' has no effect while a cable feeds '{}'", parameter.id, parameter.port);
     let warning = Diagnostic::warning(DiagnosticCode::ParameterWithoutEffect, message);
     warnings.push(warning.at_port(&target.node, &target.port));
@@ -95,6 +114,7 @@ fn analyze_parameter(
     name: parameter.name.clone(),
     node: target.node,
     port: target.port,
+    index: target.index,
     values,
   }))
 }
@@ -104,11 +124,7 @@ fn target_of(parameter: &Parameter) -> Result<PortRef, Diagnostic> {
     let message = format!("parameter '{}': invalid port '{}': {problem}", parameter.id, parameter.port);
     Diagnostic::new(DiagnosticCode::InvalidParameter, message)
   };
-  let target = parameter.port.parse::<PortRef>().map_err(|problem| error(problem.to_string()))?;
-  match target.index {
-    Some(_) => Err(error("a parameter belongs to a port, not to one of its connections".to_string())),
-    None => Ok(target),
-  }
+  parameter.port.parse::<PortRef>().map_err(|problem| error(problem.to_string()))
 }
 
 /// The ports that accept `defaults`.
@@ -119,13 +135,12 @@ fn exposable_input<'a>(parameter: &Parameter, node: &'a AnalyzedNode, port: &str
   };
   let is_exposable = accepts_defaults(&node.behavior)
     && matches!(input.port.kind, ValueKind::Parameter | ValueKind::Number)
-    && input.port.arity != Arity::Variadic
     && matches!(input.port.value_type.name.as_str(), "f32" | "bool");
   if is_exposable {
     Ok(input)
   } else {
     let message = format!(
-      "parameter '{}' cannot expose '{}.{port}': only the f32 and bool parameter inputs of modules and the inputs of value operators can be automated",
+      "parameter '{}' cannot expose '{}.{port}': only the f32 and bool parameter inputs of units and the inputs of value operators can be automated",
       parameter.id, node.id
     );
     Err(Diagnostic::new(DiagnosticCode::InvalidParameter, message).at_port(&node.id, port))

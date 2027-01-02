@@ -2,8 +2,8 @@
 
 use std::collections::BTreeMap;
 
-use crate::analysis::{AnalyzedNode, Behavior, ResolvedInput};
-use crate::catalog::{CallStyle, RangeRule, ValueRange};
+use crate::analysis::{AnalyzedNode, Behavior, Operand, ResolvedInput};
+use crate::catalog::{Arity, CallStyle, RangeRule, ValueRange};
 
 /// The range of the output of the operator `node`, from the ranges of its inputs and of the outputs
 /// that feed them. `None` if the node has no rule or if nothing is known about either side.
@@ -60,22 +60,24 @@ impl Operands<'_> {
       .unwrap_or(Interval::ALL)
   }
 
-  /// One range per connection of an input that takes several, else the one of the input.
+  /// One range per cable or value of an input that takes several, else the one of the input.
   fn connections(&self, input: &ResolvedInput) -> Vec<Interval> {
-    let indexed = input
-      .connections
-      .iter()
-      .filter(|connection| connection.index.is_some())
-      .map(|connection| {
-        let key = format!("{}.{}", connection.source.node_id, connection.source.port_name);
-        Interval::from_known(self.outputs.get(&key))
-      })
-      .collect::<Vec<_>>();
-    if indexed.is_empty() {
-      vec![Interval::from_known(self.inputs.get(&format!("{}.{}", self.node.id, input.port.name)))]
-    } else {
-      indexed
+    let port = format!("{}.{}", self.node.id, input.port.name);
+    if input.port.arity != Arity::Variadic {
+      return vec![Interval::from_known(self.inputs.get(&port))];
     }
+    input
+      .operands()
+      .into_iter()
+      .map(|operand| match operand {
+        Operand::Cable(connection) => {
+          let key = format!("{}.{}", connection.source.node_id, connection.source.port_name);
+          Interval::from_known(self.outputs.get(&key))
+        }
+        // the range of a value is already that of its index
+        Operand::Value(value) => Interval::from_known(self.inputs.get(&format!("{port}[{}]", value.index))),
+      })
+      .collect()
   }
 }
 
