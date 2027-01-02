@@ -73,7 +73,7 @@ impl<F: IoNodeFactory> Editor<F> {
             self.pending < MAX_PENDING_UPDATES,
             "the engine has not taken over the last {MAX_PENDING_UPDATES} changes: is it running?"
         );
-        let parameters = Parameters::new(&patch.parameters);
+        let parameters = Parameters::of(patch, &self.registry);
         parameters.keep_values_of(&self.parameters);
         let (schedule, layout) =
             planner::plan(patch, &self.registry, self.env, &self.factory, &self.layout, parameters.values())?;

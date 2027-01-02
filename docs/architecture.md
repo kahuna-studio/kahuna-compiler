@@ -344,11 +344,12 @@ modulated.
 
 **An enum is the simplest custom type.** A plain enum marked `#[kahuna_enum]` is the value type of parameter ports,
 e.g. `Parameter<Option<NoiseColor>>` on the `noise` unit. The macro adds `Debug`, `Clone`, `Copy`, `PartialEq`, `Eq`
-and `Default`, which is the first variant; variants carry no data. The manifest lists each enum under `enums` with its
-name, its path in the library and its variants as written, for tools such as the IDE; the compiler does not need the
-list to connect ports. `defaults` of a patch hold numbers and booleans only, so the only way to put a value on an enum wire is a converter
-that outputs the enum; an unconnected optional enum port gets `None`. Which enum values the host can automate is open:
-automation parameters are stepped floats, which fits an index into the variants.
+and `Default`, which is the first variant, and implements `kahuna_core::KahunaEnum`, which names the variants and turns
+an index into one; variants carry no data. The manifest lists each enum under `enums` with its name, its path in the
+library and its variants as written, which the catalog of the analysis uses to check what `defaults` of a patch name.
+Generated code writes a constant as the variant itself. A parameter is the index of a variant, which plugins offer to
+their host as a stepped value shown by name, and which generated code and the engine turn back into the variant once per
+block.
 
 **Units are referenced by id, not by Rust path.** An id defaults to the struct name in kebab-case
 (`AdsrEnvelope` → `adsr-envelope`) and can be pinned with `#[kahuna_module(id = "...")]`, so renaming or moving a

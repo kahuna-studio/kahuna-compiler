@@ -66,6 +66,14 @@ pub const PARAMETERS: &[ParameterDescriptor] = &[
             unit: None,
         },
     },
+    ParameterDescriptor {
+        id: "color",
+        name: "Noise color",
+        kind: ParameterKind::Choice {
+            default: 1u32,
+            options: <kahuna_std::modules::noise::NoiseColorValue as kahuna_core::KahunaEnum>::VARIANTS,
+        },
+    },
 ];
 #[allow(non_snake_case)]
 pub struct PatchState {
@@ -281,6 +289,9 @@ impl KahunaPatch for Patch {
         let parameter_3 = self.parameters.toggle(3usize);
         let parameter_4 = self.parameters.number(4usize);
         let parameter_5 = self.parameters.number(5usize);
+        let parameter_6 = <kahuna_std::modules::noise::NoiseColorValue as kahuna_core::KahunaEnum>::from_index(
+            self.parameters.choice(6usize),
+        );
         self.midi_in_0.process(&mut self.state.midi_in_0__midi_events);
         self.sine_lfo
             .process(
@@ -294,7 +305,7 @@ impl KahunaPatch for Patch {
         self.noise_0
             .process(
                 &<kahuna_std::modules::noise::Noise as kahuna_core::KahunaModule>::Inputs::new(
-                    None,
+                    Some(kahuna_std::modules::noise::NoiseColorValue::Brown),
                 ),
                 &mut <kahuna_std::modules::noise::Noise as kahuna_core::KahunaModule>::Outputs::new(
                     &mut self.state.noise_0__out[..frames],
@@ -331,7 +342,7 @@ impl KahunaPatch for Patch {
             self.poly_0__noise_1[lane]
                 .process(
                     &<kahuna_std::modules::noise::Noise as kahuna_core::KahunaModule>::Inputs::new(
-                        None,
+                        Some(parameter_6),
                     ),
                     &mut <kahuna_std::modules::noise::Noise as kahuna_core::KahunaModule>::Outputs::new(
                         &mut self.state.poly_0__noise_1__out.lane_mut(lane)[..frames],

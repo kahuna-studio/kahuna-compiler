@@ -310,6 +310,7 @@ fn turns_of_block(block: usize) -> Vec<(usize, ParameterValue)> {
         110 => vec![(2, number(1.0))],
         150 => vec![(3, ParameterValue::Toggle(false))],
         200 => vec![(4, number(0.4))],
+        220 => vec![(6, ParameterValue::Choice { choice: 2 })],
         260 => vec![(0, number(4000.0))],
         _ => vec![],
     }

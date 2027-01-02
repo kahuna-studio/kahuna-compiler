@@ -87,13 +87,15 @@
     "sine_lfo.frequency": 3.0,
     "clamp_0.low": -0.05,
     "clamp_0.high": 0.05,
+    "noise_0.color": "Brown",
     "detune_0.scale": 2.5,
     "filter_0.low_pass_cutoff": 1200,
     "filter_0.resonance": 0.5,
     "adsr_2.gate": true,
     "adsr_0.release": 0.05,
     "adsr_2.attack": 0.02,
-    "multiply_1.in[3]": 0.8
+    "multiply_1.in[3]": 0.8,
+    "noise_1.color": "Pink"
   },
 
   "parameters": [
@@ -102,6 +104,7 @@
     { "id": "release", "name": "Release", "port": "adsr_0.release", "range": [0, 2] },
     { "id": "drone", "name": "Drone", "port": "adsr_2.gate" },
     { "id": "clamp_high", "name": "Clamp high", "port": "clamp_0.high", "range": [0, 0.5] },
-    { "id": "trim", "name": "Trim", "port": "multiply_1.in[3]", "range": [0, 1] }
+    { "id": "trim", "name": "Trim", "port": "multiply_1.in[3]", "range": [0, 1] },
+    { "id": "color", "name": "Noise color", "port": "noise_1.color" }
   ]
 }

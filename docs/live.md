@@ -59,7 +59,7 @@ Requests:
 | Request                              | Meaning                                                  | Reply                   |
 |--------------------------------------|----------------------------------------------------------|-------------------------|
 | `{"type":"patch","patch":{…}}`       | Play this patch, the complete contents of `patch.json`   | `applied` or `rejected` |
-| `{"type":"parameter","id":"cutoff","value":1200}` | Set a [parameter](patch-format.md#parameters) of the patch that plays, a number or `true` or `false` | none |
+| `{"type":"parameter","id":"cutoff","value":1200}` | Set a [parameter](patch-format.md#parameters) of the patch that plays, a number, `true` or `false`, or `{"choice":1}` for the variant at that position | none |
 | `{"type":"demo"}`                    | Play the demo notes                                      | none                    |
 | `{"type":"quit"}`                    | Stop; closing stdin does the same                        | none                    |
 

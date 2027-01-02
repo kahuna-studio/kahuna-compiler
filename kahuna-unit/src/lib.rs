@@ -7,6 +7,7 @@ use kahuna_unit_syntax::{
 };
 use proc_macro::TokenStream;
 use quote::{format_ident, quote, quote_spanned};
+use syn::ext::IdentExt;
 use syn::spanned::Spanned;
 use syn::{DeriveInput, ItemFn};
 
@@ -321,6 +322,23 @@ fn expand_enum(attribute: proc_macro2::TokenStream, item: proc_macro2::TokenStre
     let mut item: syn::ItemEnum = syn::parse2(item)?;
     parse_enum(&DeriveInput::from(item.clone()))?;
 
+    let name = item.ident.clone();
+    let variants = item.variants.iter().map(|variant| variant.ident.clone()).collect::<Vec<_>>();
+    let variant_names = variants.iter().map(|variant| variant.unraw().to_string());
+    let indices = (0u32..).take(variants.len()).map(proc_macro2::Literal::u32_unsuffixed);
+    let choice_trait = quote! {
+        impl kahuna_core::KahunaEnum for #name {
+            const VARIANTS: &'static [&'static str] = &[#(#variant_names),*];
+
+            fn from_index(index: u32) -> Self {
+                match index {
+                    #(#indices => Self::#variants,)*
+                    _ => Self::default(),
+                }
+            }
+        }
+    };
+
     // parse_enum has checked that there is a first variant
     if let Some(first_variant) = item.variants.first_mut() {
         first_variant.attrs.push(syn::parse_quote!(#[default]));
@@ -329,6 +347,8 @@ fn expand_enum(attribute: proc_macro2::TokenStream, item: proc_macro2::TokenStre
     Ok(quote! {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
         #item
+
+        #choice_trait
     })
 }
 

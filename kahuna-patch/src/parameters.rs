@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::analysis::{accepts_defaults, AnalyzedNode, ResolvedInput};
-use crate::catalog::{Arity, Constant, ValueKind, ValueRange};
+use crate::catalog::{Arity, Constant, ValueKind, ValueRange, ValueType};
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::patch_graph::{Parameter, PatchGraph, PortRef};
 
@@ -27,6 +27,8 @@ pub enum ParameterValues {
   /// `low + (high - low) * position^(1 / skew)`.
   Number { default: f32, range: [f32; 2], skew: f32, unit: Option<String> },
   Toggle { default: bool },
+  /// `default` is an index into `options`. `type_path` is how generated code names the enum.
+  Choice { default: u32, options: Vec<String>, type_path: String },
 }
 
 /// The parameters in the order of the patch, and what is wrong with them. `nodes` are those that could be
@@ -99,6 +101,7 @@ fn analyze_parameter(
   let values = match default {
     Constant::Bool(default) => toggle_values(parameter, default),
     Constant::Number(default) => number_values(parameter, default, input.port.range),
+    Constant::Choice(default) => choice_values(parameter, default, &input.port.value_type),
   }
   .map_err(|problem| invalid(parameter, &target, problem))?;
 
@@ -135,12 +138,12 @@ fn exposable_input<'a>(parameter: &Parameter, node: &'a AnalyzedNode, port: &str
   };
   let is_exposable = accepts_defaults(&node.behavior)
     && matches!(input.port.kind, ValueKind::Parameter | ValueKind::Number)
-    && matches!(input.port.value_type.name.as_str(), "f32" | "bool");
+    && (matches!(input.port.value_type.name.as_str(), "f32" | "bool") || input.port.value_type.options.is_some());
   if is_exposable {
     Ok(input)
   } else {
     let message = format!(
-      "parameter '{}' cannot expose '{}.{port}': only the f32 and bool parameter inputs of units and the inputs of value operators can be automated",
+      "parameter '{}' cannot expose '{}.{port}': only the f32, bool and enum parameter inputs of units and the inputs of value operators can be automated",
       parameter.id, node.id
     );
     Err(Diagnostic::new(DiagnosticCode::InvalidParameter, message).at_port(&node.id, port))
@@ -148,10 +151,22 @@ fn exposable_input<'a>(parameter: &Parameter, node: &'a AnalyzedNode, port: &str
 }
 
 fn toggle_values(parameter: &Parameter, default: bool) -> Result<ParameterValues, String> {
-  if parameter.range.is_some() || parameter.skew.is_some() || parameter.unit.is_some() {
+  if has_number_settings(parameter) {
     return Err("is a switch, which has no 'range', 'unit' or 'skew'".to_string());
   }
   Ok(ParameterValues::Toggle { default })
+}
+
+fn choice_values(parameter: &Parameter, default: u32, value_type: &ValueType) -> Result<ParameterValues, String> {
+  if has_number_settings(parameter) {
+    return Err("is a choice, which has no 'range', 'unit' or 'skew'".to_string());
+  }
+  let options = value_type.options.clone().unwrap_or_default();
+  Ok(ParameterValues::Choice { default, options, type_path: value_type.path.clone() })
+}
+
+fn has_number_settings(parameter: &Parameter) -> bool {
+  parameter.range.is_some() || parameter.skew.is_some() || parameter.unit.is_some()
 }
 
 fn number_values(parameter: &Parameter, default: f32, port_range: Option<ValueRange>) -> Result<ParameterValues, String> {

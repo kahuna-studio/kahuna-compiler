@@ -3,7 +3,7 @@
 
 use kahuna_core::parameters::{ParameterDescriptor, ParameterKind, ParameterValue, PatchParameters};
 use nice_plug::params::internals::ParamPtr;
-use nice_plug::prelude::{BoolParam, FloatParam, FloatRange, Param, Params};
+use nice_plug::prelude::{BoolParam, FloatParam, FloatRange, IntParam, IntRange, Param, Params};
 use std::sync::{Arc, Mutex};
 
 /// One `nice-plug` parameter per parameter of the patch, in the order of the patch.
@@ -19,6 +19,8 @@ struct Entry {
 enum HostParameter {
   Number(FloatParam),
   Toggle(BoolParam),
+  /// The index of an option. The host shows the name.
+  Choice(IntParam),
 }
 
 impl PluginParameters {
@@ -51,6 +53,7 @@ impl Entry {
         HostParameter::Number(number_parameter(name, default, range, skew, unit))
       }
       ParameterKind::Toggle { default } => HostParameter::Toggle(BoolParam::new(name, default)),
+      ParameterKind::Choice { default, options } => HostParameter::Choice(choice_parameter(name, default, options)),
     };
     Self { id, param }
   }
@@ -61,6 +64,7 @@ impl HostParameter {
     match self {
       HostParameter::Number(param) => ParameterValue::Number(param.modulated_plain_value()),
       HostParameter::Toggle(param) => ParameterValue::Toggle(param.modulated_plain_value()),
+      HostParameter::Choice(param) => ParameterValue::Choice { choice: param.modulated_plain_value().unsigned_abs() },
     }
   }
 
@@ -68,8 +72,26 @@ impl HostParameter {
     match self {
       HostParameter::Number(param) => param.as_ptr(),
       HostParameter::Toggle(param) => param.as_ptr(),
+      HostParameter::Choice(param) => param.as_ptr(),
     }
   }
+}
+
+fn choice_parameter(name: &'static str, default: u32, options: &'static [&'static str]) -> IntParam {
+  // a range needs two ends that differ; the patch ignores an index without an option
+  let last = options.len().saturating_sub(1).max(1) as i32;
+  IntParam::new(name, default as i32, IntRange::Linear { min: 0, max: last })
+    .with_value_to_string(Arc::new(move |index| option_name(options, index)))
+    .with_string_to_value(Arc::new(move |text| option_index(options, text)))
+}
+
+fn option_name(options: &[&str], index: i32) -> String {
+  usize::try_from(index).ok().and_then(|index| options.get(index)).map_or_else(|| index.to_string(), |name| name.to_string())
+}
+
+fn option_index(options: &[&str], text: &str) -> Option<i32> {
+  let index = options.iter().position(|option| option.eq_ignore_ascii_case(text.trim()))?;
+  i32::try_from(index).ok()
 }
 
 fn number_parameter(
@@ -147,7 +169,7 @@ mod tests {
   fn number(parameters: &PluginParameters, index: usize) -> &FloatParam {
     match &parameters.entries[index].param {
       HostParameter::Number(param) => param,
-      HostParameter::Toggle(_) => panic!("parameter {index} is a switch"),
+      _ => panic!("parameter {index} is not a number"),
     }
   }
 
@@ -171,6 +193,22 @@ mod tests {
 
     assert_eq!(patch_parameters.value(0), ParameterValue::Number(500.0));
     assert_eq!(patch_parameters.value(1), ParameterValue::Toggle(true));
+  }
+
+  #[test]
+  fn a_choice_is_shown_and_read_by_the_name_of_the_option() {
+    const COLOR: ParameterDescriptor =
+      ParameterDescriptor { id: "color", name: "Color", kind: ParameterKind::Choice { default: 1, options: &["White", "Pink", "Brown"] } };
+    let parameters = PluginParameters::new(&[COLOR]);
+    let patch_parameters = PatchParameters::of(&[COLOR]);
+    let HostParameter::Choice(color) = &parameters.entries[0].param else { panic!("the parameter is not a choice") };
+
+    parameters.write_to(&patch_parameters);
+
+    assert_eq!(patch_parameters.value(0), ParameterValue::Choice { choice: 1 });
+    assert_eq!(color.normalized_value_to_string(color.preview_normalized(2), true), "Brown");
+    assert_eq!(color.string_to_normalized_value(" brown "), Some(color.preview_normalized(2)));
+    assert_eq!(color.string_to_normalized_value("green"), None);
   }
 
   #[test]

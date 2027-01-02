@@ -115,7 +115,7 @@ fn instance(struct_name: &Ident, run: TokenStream, description: TokenStream) -> 
         impl kahuna_core::dynamic::DescribedUnit for #struct_name {
             fn description() -> kahuna_core::dynamic::UnitDescription {
                 #[allow(unused_imports)]
-                use kahuna_core::dynamic::UnmixedWireTypes as _;
+                use kahuna_core::dynamic::{NoChoices as _, UnmixedWireTypes as _};
                 #description
             }
         }
@@ -124,10 +124,12 @@ fn instance(struct_name: &Ident, run: TokenStream, description: TokenStream) -> 
 
 /// The description of a module or a converter.
 fn unit_description(unit: &UnitDeclaration, unit_trait: &TokenStream) -> TokenStream {
+    let choices = input_choices(unit);
     let outputs = output_wire_types(unit);
     quote! {
         kahuna_core::dynamic::UnitDescription::Unit {
             ports: <Self as #unit_trait>::PORTS,
+            choices: #choices,
             outputs: #outputs,
             create: |env| ::std::boxed::Box::new(<Self as #unit_trait>::new(env)),
         }
@@ -135,14 +137,30 @@ fn unit_description(unit: &UnitDeclaration, unit_trait: &TokenStream) -> TokenSt
 }
 
 fn region_description(unit: &UnitDeclaration) -> TokenStream {
+    let choices = input_choices(unit);
     let outputs = output_wire_types(unit);
     quote! {
         kahuna_core::dynamic::UnitDescription::Region {
             ports: <Self as kahuna_core::KahunaRegion>::PORTS,
+            choices: #choices,
             outputs: #outputs,
             create: |env, lanes| ::std::boxed::Box::new(<Self as kahuna_core::KahunaRegion>::new(env, lanes)),
         }
     }
+}
+
+/// Parameter inputs of an enum type can be given a value without a cable, which the probe finds out.
+fn input_choices(unit: &UnitDeclaration) -> TokenStream {
+    let choices = unit.ports(Direction::Input).map(|port| {
+        let value_type = &port.value_type;
+        match port.stream_kind {
+            StreamKind::Parameter => {
+                quote!(kahuna_core::dynamic::ChoiceProbe::<#value_type>(::std::marker::PhantomData).choices())
+            }
+            StreamKind::Signal | StreamKind::Event => quote!(::std::option::Option::None),
+        }
+    });
+    quote!(::std::vec![#(#choices),*])
 }
 
 fn output_wire_types(unit: &UnitDeclaration) -> TokenStream {

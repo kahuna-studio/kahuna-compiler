@@ -99,7 +99,7 @@ fn every_unreadable_entry_is_reported_also_inside_regions() {
       ] }
     ],
     "edges": [ { "from": "nowhere", "to": "merge_0.in" } ],
-    "defaults": { "sine_0.frequency": "high" } }"#
+    "defaults": { "sine_0.frequency": null } }"#
     .parse::<PatchGraph>()
     .unwrap_err();
 
@@ -339,6 +339,30 @@ fn a_parameter_that_cannot_work_is_an_error() {
     assert_eq!(errors.len(), 1, "{parameters}: {errors:?}");
     assert!(errors[0].code == code && errors[0].message.contains(message), "{parameters}: {errors:?}");
   }
+}
+
+#[test]
+fn an_input_of_an_enum_type_takes_the_name_of_a_variant() {
+  let patch = |color: &str, parameters: &str| {
+    format!(
+      r#"{{ "nodes": [ {{ "id": "noise_0", "kind": "module", "unit": "kahuna-std/noise" }} ],
+        "defaults": {{ "noise_0.color": {color} }}, "parameters": [ {parameters} ] }}"#
+    )
+  };
+  let exposed = r#"{ "id": "color", "name": "Color", "port": "noise_0.color" }"#;
+
+  let analyzed = analyze(&patch(r#""Pink""#, exposed).parse().unwrap(), &instrument().catalog).unwrap();
+
+  let ParameterValues::Choice { default, options, .. } = &analyzed.parameters[0].values else {
+    panic!("the parameter is not a choice: {:?}", analyzed.parameters[0].values)
+  };
+  assert_eq!((*default, options.as_slice()), (1, ["White", "Pink", "Brown"].map(String::from).as_slice()));
+  for wrong in [r#""pink""#, "1", "true"] {
+    let errors = errors_of(&patch(wrong, ""));
+    assert!(errors[0].message.contains(r#"must be one of "White", "Pink", "Brown""#), "{wrong}: {errors:?}");
+  }
+  let ranged = exposed.replace(" }", r#", "range": [0, 2] }"#);
+  assert!(errors_of(&patch(r#""Pink""#, &ranged))[0].message.contains("is a choice"));
 }
 
 #[test]

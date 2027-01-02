@@ -49,6 +49,8 @@ const PORT_REF_PATTERN: &str = r"^[A-Za-z_][A-Za-z0-9_-]*\.[A-Za-z_][A-Za-z0-9_]
 pub enum DefaultValue {
     Bool(bool),
     Number(serde_json::Number),
+    /// The name of a variant, for a port of an enum type.
+    Text(String),
 }
 
 /// A port whose value a host can automate. The port is one that can have a value in `defaults`, and
@@ -546,8 +548,8 @@ mod tests {
     }
 
     #[test]
-    fn test_a_default_that_is_neither_number_nor_boolean_is_rejected() {
-        let error = r#"{ "nodes": [], "defaults": { "adsr_0.release": "long" } }"#.parse::<PatchGraph>().unwrap_err();
+    fn test_a_default_that_is_neither_number_nor_boolean_nor_text_is_rejected() {
+        let error = r#"{ "nodes": [], "defaults": { "adsr_0.release": [1] } }"#.parse::<PatchGraph>().unwrap_err();
 
         assert!(format!("{error:#}").contains("failed to parse patch graph"), "{error:#}");
     }

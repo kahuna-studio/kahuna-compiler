@@ -7,6 +7,10 @@
         },
         {
           "type": "number"
+        },
+        {
+          "description": "The name of a variant, for a port of an enum type.",
+          "type": "string"
         }
       ],
       "description": "The value of an input port in `PatchGraph::defaults`."

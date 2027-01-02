@@ -730,7 +730,8 @@ pub(crate) fn accepts_defaults(behavior: &Behavior) -> bool {
   matches!(behavior, Behavior::Unit { .. } | Behavior::Region { .. })
 }
 
-/// The value of a default for `port`: a number for an `f32` port, `true` or `false` for a `bool` port.
+/// The value of a default for `port`: a number for an `f32` port, `true` or `false` for a `bool` port,
+/// the name of a variant for a port of an enum type.
 fn constant_for(node_id: &str, port: &PortSpec, value: &DefaultValue) -> Result<Constant, Diagnostic> {
   let target = format!("{node_id}.{}", port.name);
   let error = |message: String| Diagnostic::new(DiagnosticCode::InvalidDefault, message).at_port(node_id, &port.name);
@@ -739,18 +740,32 @@ fn constant_for(node_id: &str, port: &PortSpec, value: &DefaultValue) -> Result<
     let takes = describe(port.kind, &port.value_type);
     return Err(error(format!("default for '{target}' is not possible: the port takes {takes}, and only parameters have defaults")));
   }
+  if let Some(options) = &port.value_type.options {
+    return choice_of(options, value)
+      .map(Constant::Choice)
+      .ok_or_else(|| error(format!("default for '{target}' must be one of {}", quoted_list(options))));
+  }
   match (port.value_type.name.as_str(), value) {
     ("f32", DefaultValue::Number(number)) => number
       .as_f64()
       .map(|number| Constant::Number(number as f32))
       .ok_or_else(|| error(format!("default for '{target}' is not a number"))),
     ("bool", DefaultValue::Bool(flag)) => Ok(Constant::Bool(*flag)),
-    ("f32", DefaultValue::Bool(_)) => Err(error(format!("default for '{target}' must be a number"))),
-    ("bool", DefaultValue::Number(_)) => Err(error(format!("default for '{target}' must be true or false"))),
+    ("f32", DefaultValue::Bool(_) | DefaultValue::Text(_)) => Err(error(format!("default for '{target}' must be a number"))),
+    ("bool", DefaultValue::Number(_) | DefaultValue::Text(_)) => Err(error(format!("default for '{target}' must be true or false"))),
     (other, _) => Err(error(format!(
-      "default for '{target}' is not possible: defaults are for ports of f32 and bool, this one takes {other}"
+      "default for '{target}' is not possible: defaults are for ports of f32, bool and enums, this one takes {other}"
     ))),
   }
+}
+
+fn choice_of(options: &[String], value: &DefaultValue) -> Option<u32> {
+  let DefaultValue::Text(name) = value else { return None };
+  options.iter().position(|option| option == name).and_then(|index| u32::try_from(index).ok())
+}
+
+fn quoted_list(names: &[String]) -> String {
+  names.iter().map(|name| format!("\"{name}\"")).collect::<Vec<_>>().join(", ")
 }
 
 /// The values in the `defaults` of the patch that lie outside the range of their port, also those a

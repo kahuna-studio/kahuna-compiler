@@ -21,7 +21,7 @@ use crate::compilation_steps::crate_writer::crate_writer::{
 };
 use kahuna_patch::instrument::InstrumentMetadata;
 use crate::compilation_steps::library_manifest_generator::library_manifest::{
-  LibraryManifest, PortDirection, PortEntry, StreamType, UnitEntry, UnitKind, FORMAT_VERSION, LIBRARY_MANIFEST_FILE,
+  EnumEntry, LibraryManifest, PortDirection, PortEntry, StreamType, UnitEntry, UnitKind, FORMAT_VERSION, LIBRARY_MANIFEST_FILE,
 };
 use kahuna_patch::catalog::{
   Arity, CallStyle, Constant, PortSpec, StaticCatalog, UnitSpec, ValueKind, ValueRange, ValueType,
@@ -63,15 +63,10 @@ pub struct ResolvedLibraries {
   pub dependencies: Vec<CargoDependency>,
   /// What the manifests declare about ports for editors; patch analysis does not need it.
   pub port_hints: HashMap<PortKey, PortHint>,
-  /// The variants of the libraries' enums, for editors.
-  pub enum_options: HashMap<EnumKey, Vec<String>>,
 }
 
 /// A unit as patches refer to it, and the direction and name of one of its ports.
 pub type PortKey = (String, PortDirection, String);
-
-/// A library, and the name of one of its enums as ports write it as their value type.
-pub type EnumKey = (String, String);
 
 /// What an editor shows for a port.
 #[derive(Debug, Clone, PartialEq)]
@@ -106,7 +101,8 @@ pub fn resolve_libraries(metadata: &InstrumentMetadata, output_dir: &Path) -> Re
     for unit in &manifest.units {
       let reference = format!("{}/{}", dependency.key, unit.id);
       // One unusable unit must not make the rest of its library unusable.
-      match unit_spec(unit, &located.extern_name, &short_names[&reference]) {
+      let spec = unit_spec(unit, &located.extern_name, &short_names[&reference]);
+      match spec.map(|spec| with_enum_options(spec, &manifest.enums)) {
         Ok(spec) => entries.push((reference, spec)),
         Err(reason) => unsupported_units.push(format!("{reference}: {reason}")),
       }
@@ -114,11 +110,9 @@ pub fn resolve_libraries(metadata: &InstrumentMetadata, output_dir: &Path) -> Re
   }
 
   let port_hints = port_hints(&dependencies, &manifests);
-  let enum_options = enum_options(&dependencies, &manifests);
 
   Ok(ResolvedLibraries {
     port_hints,
-    enum_options,
     catalog: StaticCatalog::new(entries),
     unsupported_units,
     dependencies: cargo_dependencies,
@@ -135,16 +129,6 @@ fn port_hints(dependencies: &[LibraryDependency], manifests: &[LibraryManifest])
         let hint = PortHint { default: port.default.clone() };
         ((reference.clone(), port.direction, port.name.clone()), hint)
       })
-    })
-    .collect()
-}
-
-fn enum_options(dependencies: &[LibraryDependency], manifests: &[LibraryManifest]) -> HashMap<EnumKey, Vec<String>> {
-  dependencies
-    .iter()
-    .zip(manifests)
-    .flat_map(|(dependency, manifest)| {
-      manifest.enums.iter().map(move |entry| ((dependency.key.clone(), entry.name.clone()), entry.variants.clone()))
     })
     .collect()
 }
@@ -332,6 +316,14 @@ fn unit_spec(unit: &UnitEntry, extern_name: &str, short_name: &str) -> Result<Un
   })
 }
 
+/// Ports name an enum of their library by its bare name.
+fn with_enum_options(mut spec: UnitSpec, enums: &[EnumEntry]) -> UnitSpec {
+  for port in spec.inputs.iter_mut().chain(&mut spec.outputs) {
+    port.value_type.options = enums.iter().find(|entry| entry.name == port.value_type.name).map(|entry| entry.variants.clone());
+  }
+  spec
+}
+
 /// Modules, converters and regions. A port can carry any type the unit's library defines or uses; the unit macro
 /// has checked that it may travel through a cable, and defines the alias this names it with.
 fn struct_unit_port_spec(port: &PortEntry, unit_rust_path: &str, extern_name: &str) -> Result<PortSpec> {
@@ -382,7 +374,7 @@ fn value_type(port: &PortEntry, unit_rust_path: &str, extern_name: &str) -> Resu
   };
   ensure!(syn::parse_str::<syn::Path>(&path).is_ok(), "port '{}' has the invalid value type path '{path}'", port.name);
 
-  Ok(ValueType { name: type_name(&port.value_type), path })
+  Ok(ValueType::new(&type_name(&port.value_type), &path))
 }
 
 /// `Unipolar`, `Bipolar` and `Frequency` are `f32`, and ports with any of them connect to each other.

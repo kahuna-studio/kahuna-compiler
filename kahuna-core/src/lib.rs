@@ -84,6 +84,15 @@ pub enum Rate {
     ControlRate,
 }
 
+/// An enum that parameter ports can carry, implemented by `#[kahuna_enum]`.
+pub trait KahunaEnum: Copy + Default + Send + 'static {
+    /// The names of the variants, as patches write them, in the order of the source.
+    const VARIANTS: &'static [&'static str];
+
+    /// The variant at `index` of `VARIANTS`, the default if there is none.
+    fn from_index(index: u32) -> Self;
+}
+
 #[derive(Clone, Copy)]
 pub struct ValueType {
     pub type_id: fn() -> TypeId,

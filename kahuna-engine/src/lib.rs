@@ -42,7 +42,7 @@ impl Engine {
     /// the registry and the catalog of the analysis disagree about a unit, if connected ports have
     /// different value types, or if a merge combines values that cannot be merged.
     pub fn new(patch: &AnalyzedPatch, registry: &UnitRegistry, env: ModuleEnv, factory: &dyn IoNodeFactory) -> Result<Self> {
-        let parameters = Parameters::new(&patch.parameters);
+        let parameters = Parameters::of(patch, registry);
         let (schedule, _) = planner::plan(patch, registry, env, factory, &Layout::default(), parameters.values())?;
         Ok(Self { schedule, updates: None })
     }
@@ -55,7 +55,7 @@ impl Engine {
         env: ModuleEnv,
         factory: F,
     ) -> Result<(Self, Editor<F>)> {
-        let parameters = Parameters::new(&patch.parameters);
+        let parameters = Parameters::of(patch, &registry);
         let (schedule, layout) = planner::plan(patch, &registry, env, &factory, &Layout::default(), parameters.values())?;
         let (editor, updates) = Editor::new(registry, env, factory, layout, parameters);
         Ok((Self { schedule, updates: Some(updates) }, editor))

@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use eyre::{bail, ensure, eyre, Result, WrapErr};
-use kahuna_core::dynamic::{Call, Combine, DynamicUnit, Source, UnitDescription, UnitRegistry, Wire, WireType};
+use kahuna_core::dynamic::{Choices, Call, Combine, DynamicUnit, Source, UnitDescription, UnitRegistry, Wire, WireType};
 use kahuna_core::io_nodes::IoNodeFactory;
 use kahuna_core::parameters::{ParameterValue, PatchParameters};
 use kahuna_core::{MidiEvent, ModuleEnv, PortDirection, PortSpecification, StreamKind, ValueType};
@@ -84,6 +84,8 @@ struct InputPort {
     value_type: ValueType,
     /// `None` for the operand of a value operator, which is a signal or a parameter.
     kind: Option<StreamKind>,
+    /// Ports of an enum type only.
+    choices: Option<Choices>,
 }
 
 /// Where one entry of the sources of a call comes from.
@@ -298,13 +300,13 @@ impl<'a> Planner<'a> {
         let description = self.registry.find(name).ok_or_else(|| eyre!("unit '{name}' is not part of this host"))?;
 
         let unit = match (&node.behavior, description) {
-            (Behavior::Unit { spec }, UnitDescription::Unit { ports, outputs, create })
+            (Behavior::Unit { spec }, UnitDescription::Unit { ports, choices, outputs, create })
                 if matches!(spec.call_style, CallStyle::Module | CallStyle::Converter) =>
             {
-                unit_with_ports(ports, outputs, UnitFactory::Unit(*create))
+                unit_with_ports(ports, choices, outputs, UnitFactory::Unit(*create))
             }
-            (Behavior::Region { lanes, .. }, UnitDescription::Region { ports, outputs, create }) => {
-                unit_with_ports(ports, outputs, UnitFactory::Region(*create, *lanes))
+            (Behavior::Region { lanes, .. }, UnitDescription::Region { ports, choices, outputs, create }) => {
+                unit_with_ports(ports, choices, outputs, UnitFactory::Region(*create, *lanes))
             }
             (Behavior::Unit { spec }, UnitDescription::Operator { inputs, signal, parameter, run })
                 if matches!(spec.call_style, CallStyle::ValueOperator { .. }) =>
@@ -314,7 +316,7 @@ impl<'a> Planner<'a> {
                 Unit {
                     inputs: inputs
                         .iter()
-                        .map(|(name, value_type)| InputPort { name, value_type: *value_type, kind: None })
+                        .map(|(name, value_type)| InputPort { name, value_type: *value_type, kind: None, choices: None })
                         .collect(),
                     outputs: vec![(output.port_name.as_str(), wire_type)],
                     factory: UnitFactory::Operator(*run),
@@ -441,27 +443,35 @@ impl<'a> Planner<'a> {
             Some(index) => Some(match self.parameters.value(index) {
                 ParameterValue::Number(number) => Constant::Number(number),
                 ParameterValue::Toggle(flag) => Constant::Bool(flag),
+                ParameterValue::Choice { choice } => Constant::Choice(choice),
             }),
             None => default,
         };
         let Some(constant) = constant else { return Ok(None) };
         let wire = self.add_constant(constant, port)?;
         if let Some(index) = parameter {
-            self.parameter_wires.push(ParameterWire { wire, index });
+            self.parameter_wires.push(ParameterWire { wire, index, choices: port.choices });
         }
         Ok(Some(wire))
     }
 
     fn add_constant(&mut self, constant: Constant, port: &InputPort) -> Result<usize> {
-        let (wire_type, value_type) = match constant {
-            Constant::Number(_) => (WireType::parameter::<f32>(), ValueType::of::<f32>()),
-            Constant::Bool(_) => (WireType::parameter::<bool>(), ValueType::of::<bool>()),
+        let (wire_type, value_type) = match (constant, port.choices) {
+            (Constant::Number(_), _) => (WireType::parameter::<f32>(), ValueType::of::<f32>()),
+            (Constant::Bool(_), _) => (WireType::parameter::<bool>(), ValueType::of::<bool>()),
+            (Constant::Choice(_), Some(choices)) => (choices.wire_type, choices.wire_type.value_type),
+            (Constant::Choice(_), None) => bail!("input '{}' is not of an enum type in this host", port.name),
         };
         ensure!(port.value_type.matches(&value_type), "the default of input '{}' has the wrong type", port.name);
         let wire = self.add_wire(wire_type, 1);
         match constant {
             Constant::Number(number) => self.wires[wire].parameters_mut::<f32>()[0] = number,
             Constant::Bool(flag) => self.wires[wire].parameters_mut::<bool>()[0] = flag,
+            Constant::Choice(choice) => {
+                if let Some(choices) = port.choices {
+                    choices.write(&mut self.wires[wire], choice);
+                }
+            }
         }
         Ok(wire)
     }
@@ -505,11 +515,17 @@ impl<'a> Planner<'a> {
     }
 }
 
-fn unit_with_ports<'a>(ports: &'static [PortSpecification], outputs: &[WireType], factory: UnitFactory) -> Unit<'a> {
+fn unit_with_ports<'a>(
+    ports: &'static [PortSpecification],
+    choices: &[Option<Choices>],
+    outputs: &[WireType],
+    factory: UnitFactory,
+) -> Unit<'a> {
     let ports_of = |direction: PortDirection| ports.iter().filter(move |port| port.direction == direction);
     Unit {
         inputs: ports_of(PortDirection::Input)
-            .map(|port| InputPort { name: port.name, value_type: port.value_type, kind: Some(port.stream_kind) })
+            .zip(choices.iter().copied())
+            .map(|(port, choices)| InputPort { name: port.name, value_type: port.value_type, kind: Some(port.stream_kind), choices })
             .collect(),
         outputs: ports_of(PortDirection::Output).map(|port| port.name).zip(outputs.iter().copied()).collect(),
         factory,

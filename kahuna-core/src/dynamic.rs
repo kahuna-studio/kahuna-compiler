@@ -14,7 +14,7 @@ use std::marker::PhantomData;
 use std::ops::Range;
 
 use crate::lane_buffer::LaneBuffer;
-use crate::{Mix, ModuleEnv, PortSpecification, StreamKind, ValueType};
+use crate::{KahunaEnum, Mix, ModuleEnv, PortSpecification, StreamKind, ValueType};
 
 /// An instance of a module, a converter or a region.
 pub trait DynamicUnit: Send {
@@ -34,6 +34,8 @@ pub enum UnitDescription {
     /// A module or a converter: one instance per lane it runs in.
     Unit {
         ports: &'static [PortSpecification],
+        /// One per input port, in the order of `ports`: `Some` for a port of an enum type.
+        choices: Vec<Option<Choices>>,
         /// One per output port, in the order of `ports`.
         outputs: Vec<WireType>,
         create: fn(&ModuleEnv) -> Box<dyn DynamicUnit>,
@@ -41,6 +43,8 @@ pub enum UnitDescription {
     /// A region, created with its number of lanes: one instance per lane of the regions around it.
     Region {
         ports: &'static [PortSpecification],
+        /// Like `Unit::choices`.
+        choices: Vec<Option<Choices>>,
         /// One per output port, in the order of `ports`.
         outputs: Vec<WireType>,
         create: fn(&ModuleEnv, usize) -> Box<dyn DynamicUnit>,
@@ -231,6 +235,31 @@ impl Wire {
     }
 }
 
+/// What a host needs to give an input of an enum type a value without a cable.
+#[derive(Debug, Clone, Copy)]
+pub struct Choices {
+    /// The names of the variants.
+    pub options: &'static [&'static str],
+    /// The type of a parameter wire that holds a variant.
+    pub wire_type: WireType,
+    write: fn(&mut Wire, u32),
+}
+
+impl Choices {
+    pub fn of<T: KahunaEnum>() -> Self {
+        Self {
+            options: T::VARIANTS,
+            wire_type: WireType::parameter::<T>(),
+            write: |wire, choice| wire.parameters_mut::<T>()[0] = T::from_index(choice),
+        }
+    }
+
+    /// Writes the variant at `choice` into the first lane of a wire of `wire_type`.
+    pub fn write(&self, wire: &mut Wire, choice: u32) {
+        (self.write)(wire, choice)
+    }
+}
+
 /// How the lanes of a region are combined into one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Combine {
@@ -363,6 +392,26 @@ impl<T: Mix + Send> WireTypeProbe<T> {
         WireType::mixed_parameter::<T>()
     }
 }
+
+/// Finds the [`Choices`] of an input port: the inherent method applies if its value type is a
+/// [`KahunaEnum`], else the one of [`NoChoices`].
+#[doc(hidden)]
+pub struct ChoiceProbe<T>(pub PhantomData<T>);
+
+impl<T: KahunaEnum> ChoiceProbe<T> {
+    pub fn choices(&self) -> Option<Choices> {
+        Some(Choices::of::<T>())
+    }
+}
+
+#[doc(hidden)]
+pub trait NoChoices {
+    fn choices(&self) -> Option<Choices> {
+        None
+    }
+}
+
+impl<T> NoChoices for ChoiceProbe<T> {}
 
 #[doc(hidden)]
 pub trait UnmixedWireTypes {

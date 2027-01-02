@@ -1,6 +1,6 @@
 //! Everything an engine runs in a block, and how one such schedule replaces another.
 
-use kahuna_core::dynamic::{DynamicUnit, Wire};
+use kahuna_core::dynamic::{Choices, DynamicUnit, Wire};
 use kahuna_core::io_nodes::{AudioInputNode, AudioOutputNode, MidiInputNode, MidiOutputNode};
 use kahuna_core::parameters::{ParameterValue, PatchParameters};
 
@@ -21,6 +21,8 @@ pub(crate) struct Schedule {
 pub(crate) struct ParameterWire {
     pub wire: usize,
     pub index: usize,
+    /// Wires of an enum type only.
+    pub choices: Option<Choices>,
 }
 
 /// An instance of a node, which lives on when the patch changes.
@@ -48,10 +50,15 @@ pub(crate) struct Takeover {
 impl Schedule {
     pub fn run(&mut self, frames: usize) {
         // Read once per block, as generated code does.
-        for &ParameterWire { wire, index } in &self.parameter_wires {
+        for &ParameterWire { wire, index, choices } in &self.parameter_wires {
             match self.parameters.value(index) {
                 ParameterValue::Number(number) => self.wires[wire].parameters_mut::<f32>()[0] = number,
                 ParameterValue::Toggle(flag) => self.wires[wire].parameters_mut::<bool>()[0] = flag,
+                ParameterValue::Choice { choice } => {
+                    if let Some(choices) = choices {
+                        choices.write(&mut self.wires[wire], choice);
+                    }
+                }
             }
         }
         for step in &mut self.steps {

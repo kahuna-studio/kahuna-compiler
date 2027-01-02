@@ -210,7 +210,7 @@ fn merged_range(
 fn parameter_range(parameter: &AnalyzedParameter) -> Option<ValueRange> {
   match parameter.values {
     ParameterValues::Number { range, .. } => Some(ValueRange(range.map(|side| Some(shortest(side))))),
-    ParameterValues::Toggle { .. } => None,
+    ParameterValues::Toggle { .. } | ParameterValues::Choice { .. } => None,
   }
 }
 

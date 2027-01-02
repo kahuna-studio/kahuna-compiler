@@ -35,11 +35,14 @@ pub struct ValueType {
   /// How generated code names the type. For the port of a unit it is the alias the unit macro defines,
   /// e.g. `kahuna_std::modules::noise::NoiseColorValue`, since the type itself may not be in scope there.
   pub path: String,
+  /// Enum types only: the names of the variants, in the order of the source.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub options: Option<Vec<String>>,
 }
 
 impl ValueType {
   pub fn new(name: &str, path: &str) -> Self {
-    Self { name: name.to_string(), path: path.to_string() }
+    Self { name: name.to_string(), path: path.to_string(), options: None }
   }
 
   pub fn f32() -> Self {
@@ -85,6 +88,8 @@ pub struct PortSpec {
 pub enum Constant {
   Number(f32),
   Bool(bool),
+  /// The index of a variant in the options of an enum type.
+  Choice(u32),
 }
 
 /// `[low, high]`, both inclusive, `None` for an open side.

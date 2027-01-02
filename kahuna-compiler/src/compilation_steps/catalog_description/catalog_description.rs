@@ -122,8 +122,7 @@ pub fn describe_libraries(resolved: &ResolvedLibraries) -> CatalogDescription {
 }
 
 fn describe_unit(unit: &str, spec: &UnitSpec, resolved: &ResolvedLibraries) -> UnitDescription {
-  let library = unit.split_once('/').map_or(unit, |(library, _)| library);
-  let options = |port: &PortSpec| resolved.enum_options.get(&(library.to_string(), port.value_type.name.clone())).cloned();
+  let options = |port: &PortSpec| port.value_type.options.clone();
   let hint = |direction, port: &PortSpec| resolved.port_hints.get(&(unit.to_string(), direction, port.name.clone()));
   let input = |port: &PortSpec| {
     let hint = hint(PortDirection::Input, port);

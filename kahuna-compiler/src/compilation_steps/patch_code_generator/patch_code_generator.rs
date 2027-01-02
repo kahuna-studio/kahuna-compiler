@@ -1,8 +1,9 @@
+use kahuna_patch::catalog::ValueType;
 use kahuna_patch::analysis::{Operand, Modulation, rust_name, AnalyzedNode, AnalyzedPatch, Behavior, BufferRef, Connection, Constant, Domain, MergeMode, ResolvedInput};
 use kahuna_patch::catalog::{Arity, CallStyle, UnitSpec, ValueKind};
 use kahuna_patch::parameters::{AnalyzedParameter, ParameterValues};
 use eyre::{bail, ensure, eyre, Result, WrapErr};
-use proc_macro2::{Ident, TokenStream};
+use proc_macro2::{Span, Ident, TokenStream};
 use quote::{format_ident, quote};
 
 pub fn generate_patch_source(patch: &AnalyzedPatch) -> Result<String> {
@@ -64,6 +65,10 @@ fn emit_descriptor(parameter: &AnalyzedParameter) -> TokenStream {
       quote!(ParameterKind::Number { default: #default, range: [#low, #high], skew: #skew, unit: #unit })
     }
     ParameterValues::Toggle { default } => quote!(ParameterKind::Toggle { default: #default }),
+    ParameterValues::Choice { default, type_path, .. } => {
+      let enum_type = type_tokens(type_path);
+      quote!(ParameterKind::Choice { default: #default, options: <#enum_type as kahuna_core::KahunaEnum>::VARIANTS })
+    }
   };
   quote!(ParameterDescriptor { id: #id, name: #name, kind: #kind })
 }
@@ -346,9 +351,13 @@ fn bound_parameters(patch: &AnalyzedPatch) -> impl Iterator<Item = usize> {
 
 fn emit_parameter_read(index: usize, parameter: &AnalyzedParameter) -> TokenStream {
   let variable = parameter_ident(index);
-  match parameter.values {
+  match &parameter.values {
     ParameterValues::Number { .. } => quote!(let #variable = self.parameters.number(#index);),
     ParameterValues::Toggle { .. } => quote!(let #variable = self.parameters.toggle(#index);),
+    ParameterValues::Choice { type_path, .. } => {
+      let enum_type = type_tokens(type_path);
+      quote!(let #variable = <#enum_type as kahuna_core::KahunaEnum>::from_index(self.parameters.choice(#index));)
+    }
   }
 }
 
@@ -603,7 +612,7 @@ fn emit_value_operator(node: &AnalyzedNode, spec: &UnitSpec, fold: bool) -> Resu
     if input.port.arity == Arity::Variadic {
       arguments.extend(input.operands().into_iter().map(|operand| match operand {
         Operand::Cable(connection) => operator_argument(&connection.source, &node.run_domain, per_sample),
-        Operand::Value(value) => parameter_or_constant(value.parameter, value.value),
+        Operand::Value(value) => parameter_or_constant(value.parameter, value.value, &input.port.value_type),
       }));
     } else if let Some(connection) = input.connections.first() {
       arguments.push(operator_argument(&connection.source, &node.run_domain, per_sample));
@@ -785,25 +794,41 @@ fn unconnected_value(input: &ResolvedInput) -> Option<TokenStream> {
       let variable = parameter_ident(index);
       Some(quote!(#variable))
     }
-    None => input.default.map(constant_expression),
+    None => input.default.map(|constant| constant_expression(constant, &input.port.value_type)),
   }
 }
 
-fn parameter_or_constant(parameter: Option<usize>, constant: Constant) -> TokenStream {
+fn parameter_or_constant(parameter: Option<usize>, constant: Constant, value_type: &ValueType) -> TokenStream {
   match parameter {
     Some(index) => {
       let variable = parameter_ident(index);
       quote!(#variable)
     }
-    None => constant_expression(constant),
+    None => constant_expression(constant, value_type),
   }
 }
 
-fn constant_expression(constant: Constant) -> TokenStream {
+fn constant_expression(constant: Constant, value_type: &ValueType) -> TokenStream {
   match constant {
     Constant::Number(number) => quote!(#number),
     Constant::Bool(flag) => quote!(#flag),
+    Constant::Choice(choice) => {
+      let enum_type = type_tokens(&value_type.path);
+      let options = value_type.options.as_ref().expect("the analysis gives choices to enum ports only");
+      let variant = variant_ident(&options[choice as usize]);
+      quote!(#enum_type::#variant)
+    }
   }
+}
+
+/// A variant may be named like a keyword, which Rust then writes as `r#name`.
+fn variant_ident(name: &str) -> Ident {
+  syn::parse_str(name).unwrap_or_else(|_| Ident::new_raw(name, Span::call_site()))
+}
+
+/// The paths in the catalog are checked when the libraries are resolved.
+fn type_tokens(path: &str) -> TokenStream {
+  path.parse().expect("value type paths are valid Rust paths")
 }
 
 // ---------------------------------------------------------------------------
@@ -956,7 +981,7 @@ mod tests {
   use kahuna_patch::analysis::analyze;
   use kahuna_patch::catalog::UnitCatalog;
   use crate::compilation_steps::library_resolver::library_resolver::test_support::std_catalog;
-  use kahuna_patch::catalog::{PortSpec, StaticCatalog, ValueType};
+  use kahuna_patch::catalog::{PortSpec, StaticCatalog};
   use kahuna_patch::patch_graph::{DefaultValue, PatchGraph};
 
   const SINE_PATCH: &str = r#"
